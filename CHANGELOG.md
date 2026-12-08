@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 — 2026-12-08
+
+- **Graphical authoring.** Drag recognizable UML shapes from the Shape Library to the canvas or an appropriate owner. Drag between handles and targets to draw a relationship, or choose endpoints with Connect elements.
+- **Diagram-aware tools.** The library offers placement and connection options for the current diagram. Classifier compartments, activity diamonds and distinct sequence arrowheads make diagrams easier to read. The compatibility matrix describes source-controlled placement and constructs without a graphical writer.
+- **Safer editing.** Placement and connections use the same versioned PlantUML edits and undo history. This version also keeps activate and deactivate commands attached to lifelines with quoted names.
+
 ## 0.7.0 — 2026-11-20
 
 - **Copy, cut, paste and duplicate** elements on the canvas (Ctrl/Cmd+C, X, V, D, or the context menu) in class, object, use case, component, deployment, state and entity diagrams. Each paste is one undoable source edit that keeps display names and gives copies fresh aliases (`Order` → `Order2`). Copies of hand-placed elements appear beside their originals, selected. Pasting works between diagrams of the same type in one file.
