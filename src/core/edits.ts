@@ -357,14 +357,17 @@ export function applyDiagramEdit(source: string, diagramId: string, edit: Diagra
       const end = [...block.elements].reverse().find(element => element.kind === 'end');
       const owner = edit.parentId ? findElement(block, edit.parentId) : undefined;
       if (owner && owner.kind !== 'partition' && !(edit.kind === 'note' && (owner.kind === 'activity' || owner.kind.startsWith('sdl-')))) throw new Error('Choose a partition or attach a note to an action.');
+      const partition = owner?.kind === 'partition' ? owner : undefined;
+      const markerIndent = partition ? (lines[partition.startLine].match(/^\s*/)?.[0] ?? '') + '  ' : '';
       const index = owner ? owner.kind === 'partition' ? owner.endLine : owner.endLine + 1 : end?.startLine ?? block.endLine;
       if (edit.kind === 'start') {
         if (block.elements.some(element => element.kind === 'start')) throw new Error('This activity already has a start.');
         // Directives and the title stay above the flow they configure.
-        let first = block.startLine + 1;
-        while (first < block.endLine && (!code[first].trim() || /^\s*(?:title\b|skinparam\b|!|left to right|top to bottom|scale\b|hide\b|show\b)/i.test(code[first]))) first++;
-        insertAt(block.elements.length ? Math.min(first, ...block.elements.map(element => element.startLine)) : first, ['start']);
-      } else if (edit.kind === 'stop') insertAt(block.endLine, ['stop']);
+        let first = (partition?.startLine ?? block.startLine) + 1;
+        while (first < (partition?.endLine ?? block.endLine) && (!code[first].trim() || /^\s*(?:title\b|skinparam\b|!|left to right|top to bottom|scale\b|hide\b|show\b)/i.test(code[first]))) first++;
+        const at = !partition && block.elements.length ? Math.min(first, ...block.elements.map(element => element.startLine)) : first;
+        insertAt(at, [markerIndent + 'start']);
+      } else if (edit.kind === 'stop') insertAt(partition?.endLine ?? block.endLine, [markerIndent + 'stop']);
       else if (edit.kind === 'decision') {
         if (/[()]/.test(name)) throw new Error('Decision names cannot contain parentheses in inline editing.');
         insertAt(index, [`if (${name}) then (yes)`, '  :Action;', 'else (no)', '  :Alternative;', 'endif']);

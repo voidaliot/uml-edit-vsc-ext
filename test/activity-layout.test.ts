@@ -194,3 +194,13 @@ describe('creating a swimlane', () => {
     expect(changed).toBe(source.replace('stop\n', '|Review|\n  :Action;\n|Front|\nstop\n'));
   });
 });
+
+it('adds palette start and stop markers inside the chosen nested partition', () => {
+  const source = '@startuml\r\npartition Delivery {\r\n  partition Shipping {\r\n    :Pack;\r\n  }\r\n}\r\n:Report;\r\n@enduml\r\n';
+  const owner = parseDocument(source).diagrams[0].elements.find(item => item.name === 'Shipping')!;
+  const withStart = applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: 'start', name: 'start', parentId: owner.id });
+  const withStop = applyDiagramEdit(withStart, 'diagram-1', { type: 'addElement', kind: 'stop', name: 'stop', parentId: owner.id });
+  expect(withStop).toBe(source.replace('    :Pack;', '    start\r\n    :Pack;\r\n    stop'));
+  const result = parseDocument(withStop).diagrams[0];
+  expect(result.elements.filter(item => ['start', 'end'].includes(item.kind)).map(item => item.parentId)).toEqual([owner.id, owner.id]);
+});
