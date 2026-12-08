@@ -21,7 +21,7 @@ export interface QuickAdd {
 }
 
 /** Containers, annotations and symbols that only exist as one end of a transition are no relationship target. */
-const notEndpoints = new Set(['note', 'package', 'rectangle', 'attribute', 'initial', 'final', 'start', 'stop', 'alt', 'loop', 'opt', 'divider']);
+const notEndpoints = new Set(['note', 'package', 'namespace', 'frame', 'composite state', 'rectangle', 'attribute', 'initial', 'final', 'start', 'stop', 'alt', 'loop', 'opt', 'divider']);
 
 /** The palette kinds that can be added and connected in one step from this element, tried on the real source. */
 export function connectableKinds(source: string, diagram: DiagramBlock, palette: string[], from: string, arrow: string, sequenceRow: number | undefined, kind: DiagramKind | undefined): string[] {

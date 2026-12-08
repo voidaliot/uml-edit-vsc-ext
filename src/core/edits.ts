@@ -1,4 +1,5 @@
 import type { DiagramBlock, DiagramEdit, DiagramElement, DiagramKind } from '../shared/protocol';
+import { endpoint, linkProblem } from './authoring';
 import { parseDocument } from './parser';
 import { codeLines, isIdentifier, parseDeclaration, parseRelation, parseMemberStatement, quote, reference } from './syntax';
 import { getNativeTemplate } from './templates';
@@ -324,28 +325,29 @@ export function applyDiagramEdit(source: string, diagramId: string, edit: Diagra
       else if (edit.kind === 'fork') insertAt(index, ['fork', `  :${name};`, 'fork again', '  :Parallel action;', 'end fork']);
       else if (edit.kind === 'partition') insertAt(index, [`partition ${quote(name)} {`, '  :Action;', '}']);
       else insertAt(index, [`:${name};`]);
-    } else if (block.kind === 'sequence' && ['alt', 'loop', 'opt', 'divider'].includes(edit.kind)) {
-      insertAt(block.endLine, edit.kind === 'divider' ? [`== ${name} ==`] : [`${edit.kind} ${name}`, 'end']);
+    } else if (block.kind === 'sequence' && ['alt', 'loop', 'opt', 'par', 'break', 'critical', 'group', 'ref', 'delay', 'divider'].includes(edit.kind)) {
+      insertAt(block.endLine, edit.kind === 'divider' ? [`== ${name} ==`] : edit.kind === 'delay' ? [`... ${name} ...`] : [`${edit.kind} ${name}`, 'end']);
     } else {
       const id = edit.kind === 'note' ? newId(block, edit.kind) : aliasFor(block, edit.kind, name);
       let index = block.endLine;
       let indent = '';
-      if (edit.parentId) {
+      if (edit.parentId && block.kind !== 'sequence') {
         const parent = findElement(block, edit.parentId);
-        if (parent.endLine <= parent.startLine || !/^\s*}\s*$/.test(code[parent.endLine])) throw new Error('Add to a container with an existing block, or use the source editor.');
+        if (!parent.meta?.container || parent.endLine <= parent.startLine || !/^\s*}\s*$/.test(code[parent.endLine])) throw new Error('Add to a container with an existing block, or use the source editor.');
         index = parent.endLine;
         indent = (lines[parent.startLine].match(/^\s*/)?.[0] ?? '') + '  ';
       } else if (block.kind === 'sequence') {
         // Participants must be declared before their first message.
         index = block.relations[0]?.startLine ?? block.endLine;
       }
-      const declaration = id === name ? `${indent}${edit.kind} ${id}` : `${indent}${edit.kind} ${quote(name)} as ${id}`;
+      const keyword = edit.kind === 'composite state' ? 'state' : edit.kind;
+      const declaration = id === name ? `${indent}${keyword} ${id}` : `${indent}${keyword} ${quote(name)} as ${id}`;
       const hasMembers = memberKinds.has(edit.kind) && block.kind !== 'sequence' && !(edit.kind === 'interface' && ['component', 'deployment'].includes(block.kind));
       if (edit.kind === 'note' && block.kind === 'sequence') {
-        const participant = block.elements.find(element => element.kind !== 'note');
+        const participant = edit.parentId ? block.elements.find(item => item.id === edit.parentId && endpoint(block, item)) : block.elements.find(item => endpoint(block, item));
         if (!participant) throw new Error('Create a participant before adding a sequence note.');
         insertAt(index, [`note over ${reference(participant.id)} : ${name}`]);
-      } else if (edit.kind === 'package') insertAt(index, [`${declaration} {`, `${indent}}`]);
+      } else if (['package', 'namespace', 'frame', 'rectangle', 'composite state'].includes(edit.kind)) insertAt(index, [`${declaration} {`, `${indent}}`]);
       else insertAt(index, hasMembers ? [`${declaration} {`, `${indent}}`] : [declaration]);
     }
     return lines.join(eol);
@@ -442,13 +444,17 @@ export function applyDiagramEdit(source: string, diagramId: string, edit: Diagra
   if (edit.type === 'addRelation' || edit.type === 'editRelation') {
     if (['activity', 'sdl', 'mindmap', 'wbs'].includes(block.kind)) throw new Error('This diagram derives connections from its source structure. Edit the structure in the source panel.');
     if (typeof edit.label !== 'string' || /[\r\n\u0000]/.test(edit.label)) throw new Error('Relationship labels must fit on one line.');
-    if (!relationArrows.has(edit.arrow)) throw new Error('Choose a supported relationship style.');
+    if (!relationArrows.has(edit.arrow) && !(edit.type === 'editRelation' && block.relations.some(item => item.id === edit.relationId && item.arrow === edit.arrow))) throw new Error('Choose a supported relationship style.');
     if (edit.type === 'addRelation') {
       // A state machine's initial and final symbols exist only as the [*] end of a transition.
       const pseudo = (id: string) => id === '[*]' && block.kind === 'state';
       if (pseudo(edit.source) && pseudo(edit.target)) throw new Error('Connect the initial or final symbol to a state.');
       const from = pseudo(edit.source) ? undefined : findElement(block, edit.source);
       const to = pseudo(edit.target) ? undefined : findElement(block, edit.target);
+      if (from && to) {
+        const problem = linkProblem(block, from, to);
+        if (problem) throw new Error(problem);
+      }
       const endpoint = (element: DiagramElement | undefined) => !element || ['start', 'end'].includes(element.kind) ? '[*]' : reference(element.id);
       if (edit.sequenceRow !== undefined && (block.kind !== 'sequence' || !Number.isSafeInteger(edit.sequenceRow) || edit.sequenceRow < 0 || edit.sequenceRow > 20000)) throw new Error('Choose a valid sequence row.');
       const text = `${endpoint(from)} ${edit.arrow} ${endpoint(to)}${edit.label.trim() ? ` : ${edit.label.trim()}` : ''}`;

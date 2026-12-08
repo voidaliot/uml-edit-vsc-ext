@@ -41,7 +41,11 @@ export const templates: DiagramTemplate[] = [...baseTemplates.filter(template =>
 for (const template of templates) {
   if (template.kind === 'deployment') template.palette = ['node', 'artifact', 'database', 'cloud', 'component', 'queue', 'folder', 'file', 'storage', 'stack', 'agent', 'person', 'process', 'hexagon', 'circle', 'note'];
   if (template.kind === 'activity') template.palette = ['activity', 'decision', 'while', 'repeat', 'fork', 'partition', 'start', 'stop'];
-  if (template.kind === 'sequence') template.palette.push('note', 'alt', 'loop', 'opt', 'divider');
+  if (template.kind === 'sequence') template.palette.push('note', 'alt', 'loop', 'opt', 'par', 'break', 'critical', 'group', 'ref', 'divider', 'delay');
+  if (['object', 'entity', 'deployment'].includes(template.kind)) template.palette.push('package');
+  if (template.kind === 'deployment') template.palette.push('frame', 'rectangle', 'card', 'label');
+  if (template.kind === 'class') template.palette.push('namespace');
+  if (template.kind === 'state') template.palette.push('composite state');
 }
 /** Palette entries that are symbols without a name of their own. */
 export const unnamedKinds = new Set(['start', 'stop']);

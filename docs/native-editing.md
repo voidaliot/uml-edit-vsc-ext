@@ -10,7 +10,7 @@ Native, editable UML diagrams built with React Flow and synchronized with PlantU
 
 1. Install the VSIX with **Extensions → Install from VSIX…**.
 2. Open a `.puml`, `.plantuml`, `.pu`, or `.iuml` file, or run **Aliot UML: New Diagram**.
-3. Double-click a name or member compartment to edit it. Add elements from the outline palette or by right-clicking the canvas. Drag handles to connect supported elements. Select with a click, Shift/Ctrl-click, a marquee or Ctrl/Cmd+A, and press Delete to remove the selection.
+3. Double-click a name or member compartment to edit it. Drag shapes from the shape library onto the canvas, select a tool with Enter, or right-click a location to add there. A drop on a compatible owner adds a child. Drag a handle to an endpoint or choose **Connect elements** and select From and To. The [compatibility matrix](graphical-compatibility.md) lists each family’s placements and connections. Select with a click, Shift/Ctrl-click, a marquee or Ctrl/Cmd+A, and press Delete to remove the selection.
 4. Use the source editor to edit PlantUML inside the canvas. **Source file** also opens the text document alongside the diagram. Text edits update the diagram immediately; diagram edits use VS Code's dirty-state handling and save with Ctrl/Cmd+S.
 5. Move elements freely. Manual placements are saved automatically in a layout file next to the diagram.
 
