@@ -8,6 +8,8 @@ import { paletteLabel } from './panels';
 interface Props {
   diagram: DiagramBlock;
   version?: number;
+  compact?: boolean;
+  onTapPlace?: (kind: string) => void;
   kinds: string[];
   onPlace: (kind: string, screen?: Point, parentId?: string) => void;
   onError: (message: string) => void;
@@ -22,7 +24,7 @@ function hit(point: Point, elements: DiagramElement[]) {
   return { item: id ? elements.find(element => element.id === id) : undefined };
 }
 
-export function ShapePalette({ diagram, version, kinds, onPlace, onError }: Props) {
+export function ShapePalette({ diagram, version, kinds, onPlace, onError, compact, onTapPlace }: Props) {
   const [filter, setFilter] = useState('');
   const visible = filter ? kinds.filter(kind => paletteLabel(kind).toLowerCase().includes(filter.trim().toLowerCase())) : kinds;
   const pointer = useRef<{ id: number; version?: number; kind: string; start: Point; dragging: boolean } | undefined>(undefined);
@@ -56,19 +58,20 @@ export function ShapePalette({ diagram, version, kinds, onPlace, onError }: Prop
     else onPlace(session.kind, point, parentId);
   };
   return <>
-    <p className="palette-hint">{creationHint(diagram)}</p>
+    <p className="palette-hint">{onTapPlace ? 'Choose a shape, then tap where it belongs.' : creationHint(diagram)}</p>
     {kinds.length > 16 && <input type="search" className="shape-filter" aria-label="Filter shapes" placeholder="Filter shapes…" value={filter} onChange={event => setFilter(event.target.value)} />}
     {!visible.length && <p role="status">No matching shapes.</p>}
     <div className={`palette-list ${kinds.length > 22 ? 'large-library' : ''}`}>{visible.map(kind => <button key={kind} type="button" aria-label={kind}
       title={`Add ${paletteLabel(kind)} · Drag onto the canvas or press Enter`}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary) return;
+        if (compact && event.pointerType === 'touch') { dragged.current = false; return; }
         dragged.current = false;
         pointer.current = { id: event.pointerId, version, kind, start: { x: event.clientX, y: event.clientY }, dragging: false };
         event.currentTarget.setPointerCapture(event.pointerId);
       }} onPointerMove={move} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel}
       onKeyDown={event => { if (event.key === 'Escape') cancel(); }}
-      onClick={event => { if (!dragged.current || event.detail === 0) onPlace(kind); dragged.current = false; }}>
+      onClick={event => { if (!dragged.current || event.detail === 0) { if (onTapPlace && event.detail !== 0) onTapPlace(kind); else onPlace(kind); } dragged.current = false; }}>
       <Stencil kind={kind} family={diagram.kind} /><span>{paletteLabel(kind)}</span>
     </button>)}</div>
     {preview && createPortal(<div className={`stencil-preview ${preview.valid ? 'valid' : ''}`} style={{ left: preview.point.x, top: preview.point.y }} aria-hidden="true"><Stencil kind={preview.kind} family={diagram.kind} /><span>{preview.hint}</span></div>, document.body)}

@@ -67,3 +67,43 @@
 
 .drawing-link [data-legal-target="false"]:hover .uml-node { cursor: not-allowed; outline: 1px dashed var(--vscode-errorForeground, #d95b50); }
 .hand-tool .uml-handle { display: none; }
+
+/* Width is the editor viewport: a narrow VS Code group should get the same controls as a phone. */
+@media (max-width: 640px) {
+  .workspace { position: relative; }
+  .editor-toolbar { min-height: 48px; height: 48px; }
+  .editor-toolbar .tool-button { min-width: 40px; min-height: 40px; }
+  .editor-toolbar .diagram-selector select { width: clamp(112px, 30vw, 165px); height: 40px; }
+  .sheet-trigger { min-height: 40px; gap: 6px; padding-inline: 10px; }
+  .sheet-backdrop { position: absolute; inset: 0; z-index: 36; border: 0; border-radius: 0; background: #0003; }
+  .outline.compact-sheet { position: absolute; inset: auto 0 0; z-index: 37; display: flex;
+    width: 100%; max-width: none; min-width: 0; height: min(57%, 420px); max-height: 100%;
+    border: 1px solid var(--border); border-radius: 12px 12px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px);
+    box-shadow: 0 -8px 26px #0002; overflow: hidden; }
+  .sheet-heading { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+  .sheet-heading button { min-height: 42px; gap: 6px; border-color: transparent; background: transparent; }
+  .sheet-heading button[aria-pressed=true] { color: var(--text); background: var(--hover); border-color: var(--border); }
+  .sheet-heading .sheet-dismiss { margin-left: auto; width: 44px; }
+  .compact-sheet.sheet-shapes > :is(.outline-heading,.outline-filter,.outline-list),
+  .compact-sheet.sheet-outline > :is(.shape-library,.outline-heading),
+  .compact-sheet .library-heading { display: none; }
+  .compact-sheet .shape-library { flex: 1; min-height: 0; max-height: none; padding: 6px 12px 8px; }
+  .compact-sheet .palette-hint { margin: 0 0 5px; }
+  .compact-sheet .palette-list { grid-template-columns: repeat(auto-fit,minmax(75px,1fr)); margin-top: 2px; }
+  .compact-sheet .palette-list button { min-height: 46px; font-size: 11px; }
+  .compact-sheet .large-library { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .compact-sheet .create-link, .compact-sheet .outline-item { min-height: 44px; font-size: 12px; }
+  .placement-surface { position: absolute; inset: 0; z-index: 20; border: none; background: transparent !important; cursor: crosshair; }
+  .placement-hint { position: absolute; z-index: 21; left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center;
+    max-width: calc(100% - 20px); gap: 8px; padding-left: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); white-space: nowrap; }
+  .placement-hint button { min-width: 44px; min-height: 44px; background: transparent; border: 0; }
+}
+@media (max-width: 640px) and (pointer: coarse) {
+  .compact-sheet .palette-list button { touch-action: pan-y; }
+}
+@media (max-width: 640px) {
+  /* Only the actual drawer dismisses on click. During mouse/stylus drag the canvas must win hit-testing. */
+  body:has(.stencil-preview) .sheet-backdrop { pointer-events: none; }
+  .compact-sheet.sheet-shapes:not(:has(.palette-list button:nth-child(13))) { height: auto; max-height: min(57%, 420px); }
+  .compact-sheet .floating-form, .canvas-shell .floating-form { top: 10px; max-height: calc(100% - 20px); overflow: auto; }
+}
