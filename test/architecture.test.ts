@@ -117,3 +117,45 @@ describe('native architecture families', () => {
     for (const [source,kind] of [['@startchen\nentity A {\nName {\nFirst\nLast\n}\n}\n@endchen','chen'], ['@startnwdiag\nnwdiag {\nnetwork lan {\ngroup team {\na;\nb;\n}\n}\n}\n@endnwdiag','network']] as const) { const block = parse(source,kind); for (const e of block.elements) expect(architectureFamily.layout!(block)![e.id]).toMatchObject({x:expect.any(Number),y:expect.any(Number)}); }
   });
 });
+
+describe('graphical relationship source edits', () => {
+  it('takes DOT direction from its header and preserves ports, comments and other edge attributes', () => {
+    const source = '@startdot\nstrict graph G { a:p:n -- b:s [weight=3, /* kept */ label="first", tooltip="digraph"]; } // }\n@enddot';
+    const edge = parse(source, 'dot').relations[0];
+    expect([edge.source, edge.target]).toEqual(['a', 'b']);
+    const changed = edit(source, 'dot', { type: 'editRelation', relationId: edge.id, arrow: '--', label: 'updated' });
+    expect(changed).toBe(source.replace('"first"', '"updated"'));
+    const added = edit(source, 'dot', { type: 'addRelation', source: 'a', target: 'b', arrow: '--', label: 'second' });
+    expect(added).toContain('"a" -- "b" [label="second"];\n} // }');
+  });
+
+  it('adds a label beside other attributes and leaves quoted node IDs intact', () => {
+    const source = '@startdot\ndigraph { "x->y" -> "z[0]" [weight=2]; }\n@enddot';
+    const edge = parse(source, 'dot').relations[0];
+    expect([edge.source, edge.target]).toEqual(['x->y', 'z[0]']);
+    expect(edit(source, 'dot', { type: 'editRelation', relationId: edge.id, arrow: '-->', label: 'new' })).toBe(source.replace('weight=2', 'weight=2, label="new"'));
+    expect(edit('@startdot\n@enddot', 'dot', { type: 'addElement', kind: 'box', name: 'Start' })).toContain('digraph {');
+  });
+
+  it('edits only a membership address and rejects operations with no network meaning', () => {
+    const source = '@startnwdiag\nnwdiag { network core { a [address=".1", shape=database, description="Store"]; b; } network guest { } }\n@endnwdiag';
+    const block = parse(source, 'network');
+    const edge = block.relations.find(r => r.target === 'a')!;
+    expect(edit(source, 'network', { type: 'editRelation', relationId: edge.id, label: '.8', arrow: '--' })).toBe(source.replace('".1"', '".8"'));
+    const connect = (a: string, b: string, label = '') => edit(source, 'network', { type: 'addRelation', source: a, target: b, label, arrow: '--' });
+    expect(() => connect(edge.source, 'a')).toThrow(/already belongs/);
+    expect(() => connect(edge.source, 'network:guest')).toThrow(/device/);
+    expect(() => connect('a', 'b', 'discarded')).toThrow(/no label/);
+    expect(connect('a', 'b')).toContain('"a" -- "b";');
+  });
+
+  it('keeps Chen participation marks, uses stable attribute aliases, and rejects invalid endpoints', () => {
+    const source = '@startchen\nentity A { }\nrelationship R { }\nA =N= R\n@endchen';
+    const edge = parse(source, 'chen').relations[0];
+    expect(edit(source, 'chen', { type: 'editRelation', relationId: edge.id, label: '(0,N)', arrow: '--' })).toBe(source.replace('=N=', '=(0,N)='));
+    expect(() => edit(source, 'chen', { type: 'addRelation', source: 'A', target: 'A', arrow: '--', label: 'N' })).toThrow(/entity to a relationship/);
+    const add = (text: string) => edit(text, 'chen', { type: 'addElement', kind: 'attribute', name: 'Code', parentId: 'A' });
+    const block = parse(add(add(source)), 'chen');
+    expect(block.elements.filter(e => e.kind === 'chen-attribute').map(e => e.id)).toEqual(['A.attribute_1', 'A.attribute_2']);
+  });
+});

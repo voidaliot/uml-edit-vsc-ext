@@ -50,6 +50,22 @@ function args(t: Token): { value: string; span: Span }[] {
   add(end); return result;
 }
 function attributes(text: string) { const result: Record<string, string> = Object.create(null); for (const m of text.matchAll(/([\w/]+)\s*=\s*("(?:\\.|[^"\\])*"|[^,\]\s]+)/g)) result[m[1]] = uq(m[2]); return result; }
+/** Patch one DOT/nwdiag attribute without rewriting endpoints, ports, sibling attributes or comments. */
+function setAttribute(source: string, span: Span, key: string, value: string): { span: Span; value: string } {
+  const raw = source.slice(span.start, span.end), code = maskComments(raw);
+  let existing: Span | undefined;
+  for (const match of code.matchAll(/"(?:\\.|[^"\\])*"|([\w/]+)\s*=\s*("(?:\\.|[^"\\])*"|[^,\];\s]+)/g)) {
+    if (match[1] === key) {
+      const end = span.start + match.index + match[0].length;
+      existing = { start: end - match[2].length, end };
+    }
+  }
+  if (existing) return { span: existing, value: q(value) };
+  const end = span.end - (code.endsWith(']') ? 1 : 0);
+  const expression = `${key}=${q(value)}`;
+  const insertion = code.endsWith(']') ? (/\[\s*\]$/.test(code) ? '' : ', ') + expression : ` [${expression}]`;
+  return { span: { start: end, end }, value: insertion };
+}
 function labelSpan(t: Token, text: string, last = false): Span { const i = last ? t.text.lastIndexOf(text) : t.text.indexOf(text); return { start: t.start + i, end: t.start + i + text.length }; }
 function add(block: DiagramBlock, t: Token, id: string, name: string, kind: string, extra: ElementMeta = {}, members: string[] = [], parentId?: string) {
   const existing = block.elements.find(e => e.id === id); if (existing) return existing;
@@ -114,7 +130,7 @@ function network(block: DiagramBlock) {
   const stack: (DiagramElement | undefined)[] = []; let pending: DiagramElement | undefined;
   for (const t of tokens(block)) {
     if (t.text === '{') { stack.push(pending); if (pending) meta(pending).body = { start: t.end, end: t.end }; pending = undefined; continue; }
-    if (t.text === '}') { const p = stack.pop(); if (p) { meta(p).body!.end = t.start; meta(p).declaration!.end = t.end; p.endLine = t.line; } continue; }
+    if (t.text === '}') { const p = stack.pop(); if (!stack.length) block.meta!.rootEnd = t.start; if (p) { meta(p).body!.end = t.start; meta(p).declaration!.end = t.end; p.endLine = t.line; } continue; }
     if (ignored(t.text) || /^nwdiag\b/.test(t.text)) continue;
     const net = t.text.match(/^(network|group)\s*("[^"]*"|[\w.-]+)?$/);
     if (net) { const id = `${net[1]}:${uq(net[2] || unique(block, 'group'))}`; pending = add(block, t, id, uq(net[2] || 'Group'), `network-${net[1] === 'network' ? 'bus' : 'group'}`, { labelSpan: net[2] ? labelSpan(t, net[2]) : undefined, quoted: true, container: net[1] === 'group', width: 540, height: net[1] === 'group' ? 240 : 66 }); continue; }
@@ -134,16 +150,25 @@ function dot(block: DiagramBlock) {
   const stack: (DiagramElement | undefined)[] = []; let pending: DiagramElement | undefined; let defaults: Record<string, string> = {};
   for (const t of tokens(block)) {
     if (t.text === '{') { stack.push(pending); if (pending) meta(pending).body = { start: t.end, end: t.end }; pending = undefined; continue; }
-    if (t.text === '}') { const p = stack.pop(); if (p) { meta(p).body!.end = t.start; meta(p).declaration!.end = t.end; p.endLine = t.line; } continue; }
-    if (ignored(t.text) || /^(?:strict\s+)?(?:di)?graph\b/.test(t.text)) continue;
+    if (t.text === '}') { const p = stack.pop(); if (!stack.length) block.meta!.rootEnd = t.start; if (p) { meta(p).body!.end = t.start; meta(p).declaration!.end = t.end; p.endLine = t.line; } continue; }
+    const header = t.text.match(/^(?:strict\s+)?(digraph|graph)(?:\s+(?:"(?:\\.|[^"\\])*"|[\w.-]+))?$/i);
+    if (header && !stack.length) { block.meta!.dotDirected = header[1].toLowerCase() === 'digraph'; continue; }
+    if (ignored(t.text)) continue;
     const group = t.text.match(/^subgraph\s+("[^"]*"|[\w.-]+)/); if (group) { pending = add(block, t, uq(group[1]), uq(group[1]).replace(/^cluster_?/, ''), 'dot-cluster', { container: true, width: 520, height: 280 }); continue; }
     if (/^node\s*\[/.test(t.text)) { defaults = { ...defaults, ...attributes(t.text) }; continue; }
     if (/^(?:edge|graph)\s*\[/.test(t.text)) continue;
     const setting = t.text.match(/^(\w+)\s*=\s*(.*)$/); if (setting) { const p = stack.filter(Boolean).at(-1); if (setting[1] === 'label' && p) { p.name = uq(setting[2]); meta(p).labelSpan = labelSpan(t, setting[2]); meta(p).quoted = true; } if (setting[1] === 'rankdir') block.meta!.direction = uq(setting[2]); continue; }
-    const idPattern = '"(?:\\\\.|[^"\\\\])*"|[\\w.-]+';
-    const edge = new RegExp(`^(${idPattern})(?::\\w+)?\\s*(->|--)\\s*([\\s\\S]*)$`).exec(t.text);
+    const idPattern = '"(?:\\\\.|[^"\\\\])*"|(?:[\\w.]|-(?![- >]))+';
+    const edge = new RegExp(`^(${idPattern})(?::\\w+){0,2}\\s*(->|--)\\s*([\\s\\S]*)$`).exec(t.text);
     if (edge) {
-      const nodeText = t.text.split('[')[0]; const ids = nodeText.split(/\s*(?:->|--)\s*/).map(s => uq(s.trim().replace(/:\w+(?::\w+)?$/, ''))); const attrs = attributes(t.text);
+      const endpoint = new RegExp(`(${idPattern})(?::\\w+){0,2}\\s*(->|--)?\\s*`, 'y');
+      const ids: string[] = [];
+      let item: RegExpExecArray | null;
+      while ((item = endpoint.exec(t.text))) {
+        ids.push(uq(item[1]));
+        if (!item[2]) break;
+      }
+      const attrs = attributes(t.text);
       for (const id of ids) add(block, t, id, id, `dot-${defaults.shape || 'ellipse'}`, { implicit: true, shape: defaults.shape || 'ellipse', width: 160, height: 76 }, [], stack.filter(Boolean).at(-1)?.id);
       for (let i = 1; i < ids.length; i++) relation(block, t, ids[i - 1], ids[i], attrs.label || '', edge[2] === '->' ? '-->' : '--', { dot: true, chain: ids.length > 2 }); continue;
     }
@@ -287,9 +312,32 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
     const name = safeName(edit.name), kind = edit.kind.replace(new RegExp(`^${block.kind}-`), ''), id = unique(block, slug(kind)); const parent = block.elements.find(e => e.id === edit.parentId); const at = parent && meta(parent).body ? meta(parent).body!.end : undefined;
     if (block.kind === 'c4') { const commands: Record<string,string> = { person: 'Person', system: 'System', container: 'Container', component: 'Component', database: 'ContainerDb', boundary: 'System_Boundary' }; const command = commands[kind] || 'Container'; return insert(`${command}(${id}, ${q(name)}${/Container|Component/.test(command) ? ', "Technology", "Description"' : ''})${kind === 'boundary' ? ` {${eol}}` : ''}`, at); }
     if (block.kind === 'archimate') { const command = /^(Business|Application|Technology|Motivation|Strategy|Physical|Implementation)_/.test(kind) ? kind : kind === 'boundary' ? 'Grouping' : 'Business_Process'; return insert(`${command}(${id}, ${q(name)})${kind === 'boundary' ? ` {${eol}}` : ''}`, at); }
-    if (block.kind === 'chen') { if (kind === 'attribute') { const owner = parent || block.elements.find(e => e.kind === 'chen-entity'); if (!owner || !meta(owner).body) throw new Error('Create an entity first.'); return insert(`  ${q(name)} as ${id}`, meta(owner).body!.end); } return insert(`${kind === 'relationship' ? 'relationship' : 'entity'} ${q(name)} as ${id} {${eol}}`); }
-    if (block.kind === 'dot') return insert(`${q(id)} [label=${q(name)}, shape=${kind === 'diamond' ? 'diamond' : kind === 'box' ? 'box' : 'ellipse'}];`, at ?? graphEnd(block));
-    if (block.kind === 'network') { if (kind === 'bus' || kind === 'network') return insert(`network ${q(name)} {${eol}}`, networkEnd(block)); const net = parent || block.elements.find(e => e.kind === 'network-bus'); if (!net || !meta(net).body) throw new Error('Create a network first.'); return insert(`  ${id} [description=${q(name)}${kind === 'database' ? ', shape=database' : ''}];`, meta(net).body!.end); }
+    if (block.kind === 'chen') {
+      if (kind === 'attribute') {
+        const owner = parent ?? block.elements.find(e => e.kind === 'chen-entity');
+        if (!owner || !meta(owner).body) throw new Error('Add an attribute to an entity, relationship or compound attribute with a body.');
+        let n = 1;
+        while (block.elements.some(e => e.id === `${owner.id}.attribute_${n}`)) n++;
+        return insert(`  ${q(name)} as attribute_${n}`, meta(owner).body!.end);
+      }
+      return insert(`${kind === 'relationship' ? 'relationship' : 'entity'} ${q(name)} as ${id} {${eol}}`);
+    }
+    if (block.kind === 'dot') {
+      const declaration = `${q(id)} [label=${q(name)}, shape=${kind === 'diamond' ? 'diamond' : kind === 'box' ? 'box' : 'ellipse'}];`;
+      if (block.meta?.dotDirected === undefined && !block.elements.length) return insert(`digraph {${eol}  ${declaration}${eol}}`);
+      return insert(declaration, at ?? graphEnd(block));
+    }
+    if (block.kind === 'network') {
+      if (kind === 'bus' || kind === 'network') {
+        if (block.elements.some(e => e.id === `network:${name}`)) throw new Error('A network with that name already exists.');
+        const declaration = `network ${q(name)} {${eol}}`;
+        if (!block.elements.length && block.meta?.rootEnd === undefined) return insert(`nwdiag {${eol}  ${declaration}${eol}}`);
+        return insert(declaration, networkEnd(block));
+      }
+      const net = parent ?? block.elements.find(e => e.kind === 'network-bus');
+      if (!net || !meta(net).body || !['network-bus', 'network-group'].includes(net.kind)) throw new Error('Create a network first, then add a device to it.');
+      return insert(`  ${id} [description=${q(name)}${kind === 'database' ? ', shape=database' : ''}];`, meta(net).body!.end);
+    }
     if (block.kind === 'board') { if (kind === 'column') return insert(name); const owner = parent || block.elements.find(e => e.kind === 'board-column'); if (!owner) return insert(`Backlog${eol}+ ${name}`); const rows = sourceLines(block); let line = rows.findIndex(t => t.line === owner.startLine) + 1; while (line < rows.length - 1 && (rows[line].text.match(/^\s*(\+*)/)?.[1].length || 0) > Number(owner.meta?.depth)) line++; return insert(`${'+'.repeat(Number(owner.meta?.depth) + 1)} ${name}`, rows[line].start); }
     if (block.kind === 'git') { let n = 1; while (block.elements.some(e => e.id === n.toString(16).padStart(7, '0'))) n++; return insert(`* ${n.toString(16).padStart(7, '0')} ${name}`, sourceLines(block)[1].start); }
     if (block.kind === 'ditaa') { const width = Math.max(16, name.length + 4), border = '+' + '-'.repeat(width) + '+', marker = kind === 'document' ? '{d}' : kind === 'database' ? '{s}' : ''; return insert(`${eol}${border}${eol}| ${name.padEnd(width - 2)} |${eol}${marker ? `| ${marker.padEnd(width - 2)} |${eol}` : ''}${border}`); }
@@ -299,25 +347,65 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
     const a = block.elements.find(e => e.id === edit.source), b = block.elements.find(e => e.id === edit.target); if (!a || !b) throw new Error('Both relationship endpoints must exist.');
     if (block.kind === 'c4') return insert(`Rel(${a.id}, ${b.id}, ${q(edit.label)})`);
     if (block.kind === 'archimate') return insert(`Rel_Association(${a.id}, ${b.id}, ${q(edit.label)})`);
-    if (block.kind === 'chen') { if (!/^(?:\d+|[NMnm]|\([\dNMnm]+,[\dNMnm]+\))$/.test(edit.label || 'N')) throw new Error('Chen relationship labels are cardinalities, for example 1, N, or (0,N).'); return insert(`${a.id} -${edit.label || 'N'}- ${b.id}`); }
-    if (block.kind === 'dot') return insert(`${q(a.id)} ${/digraph/.test(block.source) ? '->' : '--'} ${q(b.id)} [label=${q(edit.label)}];`, graphEnd(block));
-    if (block.kind === 'network') { const bus = a.kind === 'network-bus' ? a : b.kind === 'network-bus' ? b : undefined; if (bus) { const device = bus === a ? b : a; return insert(`  ${q(device.id)}${edit.label ? ` [address=${q(edit.label)}]` : ''};`, meta(bus).body!.end); } return insert(`${q(a.id)} -- ${q(b.id)};`, networkEnd(block)); }
+    if (block.kind === 'chen') {
+      if (!(a.kind === 'chen-entity' && b.kind === 'chen-relationship' || a.kind === 'chen-relationship' && b.kind === 'chen-entity')) throw new Error('Connect an entity to a relationship. Attributes belong to their owner.');
+      if (![a.id, b.id].every(id => /^\w+$/.test(id))) throw new Error('Give each Chen endpoint an identifier alias in source first.');
+      return insert(`${a.id} -${chenCardinality(edit.label)}- ${b.id}`);
+    }
+    if (block.kind === 'dot') return insert(`${q(a.id)} ${block.meta?.dotDirected === false ? '--' : '->'} ${q(b.id)} [label=${q(edit.label)}];`, graphEnd(block));
+    if (block.kind === 'network') {
+      const bus = a.kind === 'network-bus' ? a : b.kind === 'network-bus' ? b : undefined;
+      const device = bus === a ? b : a;
+      if (a === b || [a, b].some(e => e.kind === 'network-group') || device.kind === 'network-bus') throw new Error('Connect a device to a bus or to another device.');
+      if (bus) {
+        if (!meta(bus).body) throw new Error('Add a network block before connecting devices.');
+        if (block.relations.some(r => r.source === bus.id && r.target === device.id)) throw new Error('This device already belongs to this network.');
+        return insert(`  ${q(device.id)}${edit.label ? ` [address=${q(edit.label)}]` : ''};`, meta(bus).body!.end);
+      }
+      if (edit.label) throw new Error('Peer links have no label. Enter an address on a device’s network membership.');
+      return insert(`${q(a.id)} -- ${q(b.id)};`, networkEnd(block));
+    }
     throw new Error('Relationships in this format are derived from its structure. Edit the source structure to change them.');
   }
   if (edit.type === 'deleteRelation' || edit.type === 'editRelation') {
     const r = block.relations.find(r => r.id === edit.relationId); if (!r) throw new Error('This relationship no longer exists.'); const rm = (block.meta!.relationSpans as Record<string,ElementMeta>)[r.id]; if (rm.derived && !rm.membership) throw new Error('This relationship follows the document structure. Edit its source structure.'); if (rm.chain) throw new Error('Split this DOT edge chain in the source panel before editing one segment.');
-    if (edit.type === 'deleteRelation') return replace(rm.declaration!, '');
-    if (rm.macro) { const a = rm.args || []; if (a[2]) return replace(a[2], q(edit.label)); return replace(rm.declaration!, `${rm.macro}(${r.source}, ${r.target}, ${q(edit.label)})`); }
-    if (block.kind === 'dot') return replace(rm.declaration!, `${q(r.source)} ${edit.arrow.includes('>') ? '->' : '--'} ${q(r.target)} [label=${q(edit.label)}]`);
-    if (block.kind === 'chen') { if (!/^(?:\d+|[NMnm]|\([\dNMnm]+,[\dNMnm]+\))$/.test(edit.label || 'N')) throw new Error('Enter a Chen cardinality such as 1 or N.'); return replace(rm.declaration!, `${r.source} -${edit.label || 'N'}- ${r.target}`); }
-    if (block.kind === 'network' && rm.membership) return replace(rm.declaration!, `${q(r.target)} [address=${q(edit.label)}]`);
+    if (edit.type === 'deleteRelation') {
+      if (rm.membership) {
+        const device = block.elements.find(e => e.id === r.target);
+        if (device && meta(device).declaration?.start === rm.declaration!.start) throw new Error('This membership declares the device and its properties. Move its declaration in source before removing this membership.');
+      }
+      return replace(rm.declaration!, '');
+    }
+    if (rm.macro) { const a = rm.args || []; if (a[2]) return replace(a[2], q(edit.label)); if (a[1]) return replace({ start: a[1].end, end: a[1].end }, `, ${q(edit.label)}`); throw new Error('Edit this macro relationship in source.'); }
+    if (block.kind === 'dot' || block.kind === 'network' && rm.membership) {
+      const change = setAttribute(block.source, rm.declaration!, block.kind === 'dot' ? 'label' : 'address', edit.label);
+      return replace(change.span, change.value);
+    }
+    if (block.kind === 'chen') {
+      const cardinality = chenCardinality(edit.label);
+      const original = block.source.slice(rm.declaration!.start, rm.declaration!.end);
+      const match = original.match(/^(\w+\s+[-=]+)(\([\dNMnm,]+\)|[\dNMnm]+)([-=]+\s+\w+)$/);
+      if (!match) throw new Error('Edit this form of Chen relationship in source to preserve its notation.');
+      const at = rm.declaration!.start + match[1].length;
+      return replace({ start: at, end: at + match[2].length }, cardinality);
+    }
+    if (block.kind === 'network') {
+      if (edit.label) throw new Error('Peer links have no label.');
+      return source;
+    }
     return replace(rm.declaration!, `${r.source} ${edit.arrow} ${r.target}${edit.label ? ` : ${edit.label}` : ''}`);
   }
   return undefined;
 }
 function endMarkerOffset(block: DiagramBlock) { return sourceLines(block).at(-1)!.start; }
-function graphEnd(block: DiagramBlock) { const end = block.source.lastIndexOf('}', endMarkerOffset(block)); return end >= 0 ? end : endMarkerOffset(block); }
-function networkEnd(block: DiagramBlock) { return /\bnwdiag\s*\{/.test(block.source) ? graphEnd(block) : endMarkerOffset(block); }
+function graphEnd(block: DiagramBlock) { return Number(block.meta?.rootEnd ?? endMarkerOffset(block)); }
+function networkEnd(block: DiagramBlock) { return /^\s*nwdiag\s*\{/m.test(maskComments(block.source)) ? graphEnd(block) : endMarkerOffset(block); }
+function chenCardinality(label: string) {
+  if (!/^(?:\d+|[NMnm]|\((?:\d+|[NMnm]),(?:\d+|[NMnm])\))$/.test(label || 'N')) {
+    throw new Error('Enter a Chen cardinality such as 1, N or (0,N).');
+  }
+  return label || 'N';
+}
 
 const templates: DiagramTemplate[] = [
   { kind: 'c4', label: 'C4 architecture', description: 'People, software systems, containers and boundaries.', palette: ['person','system','container','component','database','boundary'], source: '@startuml\n!include <C4/C4_Container>\nPerson(reader, "Reader", "Finds publications")\nSystem_Boundary(library, "Digital library") {\n  Container(catalog, "Catalog", "Web application", "Finds available titles")\n  ContainerDb(index, "Search index", "Database", "Stores searchable entries")\n}\nRel(reader, catalog, "Searches")\nRel(catalog, index, "Queries")\n@enduml\n' },

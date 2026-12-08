@@ -11,6 +11,12 @@ describe('host message boundary', () => {
     expect(validWebviewMessage({ type: 'execute', command: 'arbitrary' })).toBe(false);
   });
 
+  it('accepts a finite insertion point on a timeline', () => {
+    const position = (x: number) => ({ type: 'edit', diagramId: 'diagram-1', version: 1, edit: { type: 'addElement', kind: 'task', name: 'Ship', position: { x, y: 18 } } });
+    expect(validWebviewMessage(position(52.25))).toBe(true);
+    expect(validWebviewMessage(position(Infinity))).toBe(false);
+  });
+
   it('rejects invalid geometry and reserved diagram keys', () => {
     expect(validWebviewMessage({ type: 'layout', diagramId: 'diagram-1', layout: { positions: { A: { x: 100, y: 200 } }, viewport: { x: 0, y: 0, zoom: 1 } } })).toBe(true);
     expect(validWebviewMessage({ type: 'layout', diagramId: 'diagram-1', layout: { positions: { A: { x: Infinity, y: 0 } } } })).toBe(false);
