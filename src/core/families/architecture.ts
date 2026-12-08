@@ -295,6 +295,9 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
   if (edit.type === 'rename' && element && m) {
     const name = safeName(edit.name);
     if (block.kind === 'ditaa') { const width = Number(m.fixedLabelWidth); if (name.length > width) throw new Error(`This ASCII box has room for ${width} characters. Enlarge it in source before renaming.`); return spliceMany([{ span: m.labelSpan!, value: name.padEnd(width) }, ...((m.extraLabelSpans || []) as Span[]).map(span => ({ span, value: ' '.repeat(span.end - span.start) }))]); }
+    if (block.kind === 'network' && m.body && m.description === undefined) {
+      return insert(`${eol}  description = ${q(name)};`, m.body.start);
+    }
     if (m.labelSpan) return replace(m.labelSpan, (m.quoted || block.kind === 'chen' ? q(name) : name) + (m.suffix || ''));
     if (block.kind === 'jcckit') return insert(`# Aliot title: ${name}`, sourceLines(block)[1].start);
     if (m.container && m.body && (block.kind === 'dot' || block.kind === 'network')) return insert(`${eol}  ${block.kind === 'dot' ? 'label' : 'description'} = ${q(name)};`, m.body.start);
@@ -361,8 +364,10 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
         return insert(`  group group_${n} {${eol}    description = ${q(name)};${eol}  }`, meta(bus).body!.end);
       }
       if (kind === 'bus' || kind === 'network') {
-        if (block.elements.some(e => e.id === `network:${name}`)) throw new Error('A network with that name already exists.');
-        const declaration = `network ${q(name)} {${eol}}`;
+        if (block.elements.some(e => e.kind === 'network-bus' && e.name === name)) throw new Error('A network with that name already exists.');
+        let alias = slug(name);
+        for (let n = 2; block.elements.some(e => e.id === `network:${alias}`); n++) alias = slug(name) + n;
+        const declaration = `network ${alias} {${eol}  description = ${q(name)};${eol}}`;
         if (!block.elements.length && block.meta?.rootEnd === undefined) return insert(`nwdiag {${eol}  ${declaration}${eol}}`);
         return insert(declaration, networkEnd(block));
       }
@@ -397,10 +402,10 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
       if (bus) {
         if (!meta(bus).body) throw new Error('Add a network block before connecting devices.');
         if (block.relations.some(r => r.source === bus.id && r.target === device.id)) throw new Error('This device already belongs to this network.');
-        return insert(`  ${q(device.id)}${edit.label ? ` [address=${q(edit.label)}]` : ''};`, meta(bus).body!.end);
+        return insert(`  ${networkId(device.id)}${edit.label ? ` [address=${q(edit.label)}]` : ''};`, meta(bus).body!.end);
       }
       if (edit.label) throw new Error('Peer links have no label. Enter an address on a device’s network membership.');
-      return insert(`${q(a.id)} -- ${q(b.id)};`, networkEnd(block));
+      return insert(`${networkId(a.id)} -- ${networkId(b.id)};`, networkEnd(block));
     }
     throw new Error('Relationships in this format are derived from its structure. Edit the source structure to change them.');
   }
@@ -444,6 +449,10 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
 }
 function endMarkerOffset(block: DiagramBlock) { return sourceLines(block).at(-1)!.start; }
 function graphEnd(block: DiagramBlock) { return Number(block.meta?.rootEnd ?? endMarkerOffset(block)); }
+function networkId(id: string): string {
+  if (!/^[\w.-]+$/.test(id)) throw new Error('Give this network device a simple identifier in source before connecting it.');
+  return id;
+}
 function networkEnd(block: DiagramBlock) { return /^\s*nwdiag\s*\{/m.test(maskComments(block.source)) ? graphEnd(block) : endMarkerOffset(block); }
 /** The stock includes form two branches above Container: Component and Deployment. */
 function missingC4Library(command: string, included: string[]): string | undefined {

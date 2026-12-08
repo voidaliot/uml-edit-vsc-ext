@@ -146,7 +146,14 @@ describe('graphical relationship source edits', () => {
     expect(() => connect(edge.source, 'a')).toThrow(/already belongs/);
     expect(() => connect(edge.source, 'network:guest')).toThrow(/device/);
     expect(() => connect('a', 'b', 'discarded')).toThrow(/no label/);
-    expect(connect('a', 'b')).toContain('"a" -- "b";');
+    expect(connect('a', 'b')).toContain('a -- b;');
+    expect(connect('network:guest', 'a', '.7')).toContain('a [address=".7"];');
+    const newBus = edit(source, 'network', { type: 'addElement', kind: 'bus', name: 'Guest office' });
+    expect(newBus).toContain('network Guest_office {');
+    expect(parse(newBus, 'network').elements.find(e => e.name === 'Guest office')?.id).toBe('network:Guest_office');
+    const renamed = edit(source, 'network', { type: 'rename', elementId: 'network:core', name: 'Main office' });
+    expect(renamed).toContain('network core {');
+    expect(parse(renamed, 'network').elements.find(e => e.name === 'Main office')?.id).toBe('network:core');
   });
 
   it('keeps Chen participation marks, uses stable attribute aliases, and rejects invalid endpoints', () => {
