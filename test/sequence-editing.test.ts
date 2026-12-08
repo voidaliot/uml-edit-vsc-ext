@@ -11,6 +11,21 @@ const labels = (source: string) => parseDocument(source).diagrams[0].relations.m
 
 describe('sequence references and event prerequisites', () => {
   const refOf = (s: string) => parseDocument(s).diagrams[0].elements.find(item => item.kind === 'sequence-reference')!;
+  it('opens and closes activation bars on the correct quoted lifeline', () => {
+    const input = wrap('participant "A B"\nparticipant "A C"\nactivate "A C" #red');
+    const add = (source: string, kind: 'activate' | 'deactivate' | 'destroy', parentId: string) =>
+      applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind, name: kind, parentId });
+    expect(() => add(input, 'deactivate', 'A B')).toThrow('no open activation');
+    const opened = add(input, 'activate', 'A B');
+    const closed = add(opened, 'deactivate', 'A B');
+    expect(closed).toContain('activate "A B"\ndeactivate "A B"');
+    expect(() => add(closed, 'deactivate', 'A B')).toThrow('no open activation');
+    const destroyed = add(closed, 'destroy', 'A C');
+    const elements = parseDocument(destroyed).diagrams[0].elements;
+    expect(elements.find(item => item.id === 'A B')?.meta?.activations).toHaveLength(1);
+    expect(elements.find(item => item.kind === 'sequence-destroy')?.meta?.attachTo).toBe('A C');
+  });
+
   it('inserts valid anchored references at the chosen row or across the participant span', () => {
     const source = wrap('participant A\nparticipant B\nA -> B : Hello');
     const insert = (parentId?: string) => applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: 'ref', name: 'Lookup', parentId, position: { x: 0, y: 137 } });
