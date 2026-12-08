@@ -171,7 +171,8 @@
     "preview": "node scripts/preview.mjs",
     "package": "npm run check && vsce package --no-dependencies",
     "vscode:prepublish": "npm run build",
-    "test:native": "node scripts/test-native.mjs"
+    "test:native": "node scripts/test-native.mjs",
+    "test:native:gestures": "node scripts/test-graphical-native.mjs"
   },
   "dependencies": {
     "@xyflow/react": "12.12.0",

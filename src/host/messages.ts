@@ -6,15 +6,16 @@ const text = (value: unknown, max = 10000): value is string => typeof value === 
 const id = (value: unknown): value is string => text(value, 1000) && !!value.length;
 const version = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const safeNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1e7;
+const point = (value: unknown): value is Point => object(value) && safeNumber(value.x) && safeNumber(value.y);
 const badKey = (value: string) => value === '__proto__' || value === 'constructor' || value === 'prototype';
 
 export function validEdit(value: unknown): value is DiagramEdit {
   if (!object(value)) return false;
   switch (value.type) {
-    case 'move': return id(value.elementId) && object(value.position) && safeNumber(value.position.x) && safeNumber(value.position.y);
+    case 'move': return id(value.elementId) && point(value.position);
     case 'rename': return id(value.elementId) && text(value.name);
     case 'members': return id(value.elementId) && Array.isArray(value.members) && value.members.length <= 2000 && value.members.every(member => text(member));
-    case 'addElement': return id(value.kind) && text(value.name) && (value.parentId === undefined || id(value.parentId));
+    case 'addElement': return id(value.kind) && text(value.name) && (value.parentId === undefined || id(value.parentId)) && (value.position === undefined || point(value.position));
     case 'addRelation': return id(value.source) && id(value.target) && text(value.arrow, 100) && text(value.label) && (value.sequenceRow === undefined || version(value.sequenceRow) && value.sequenceRow <= 20000);
     case 'moveSequenceEvent': return id(value.eventId) && version(value.row) && value.row <= 20000;
     case 'editRelation': return id(value.relationId) && text(value.arrow, 100) && text(value.label);

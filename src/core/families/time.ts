@@ -88,6 +88,20 @@ function ticks(min: number, max: number, width: number, format: (value: number) 
   values.push(max);
   return values.map(value => ({ value, label: format(value), x: 64 + (value - min) / range * (width - 82) }));
 }
+/** Invert the same rendered axis used by the gesture, before adding a row can rescale it. */
+function axisValueAt(block: DiagramBlock, x: number): number {
+  const ticks = (block.elements[0].meta?.time as TimeAxisData).ticks;
+  const first = ticks[0], last = ticks[ticks.length - 1];
+  return first.value + (x - first.x) * (last.value - first.value) / (last.x - first.x);
+}
+
+function chronologyDate(timestamp: number, withTime: boolean): string {
+  if (!Number.isFinite(timestamp) || timestamp < Date.UTC(100, 0, 1) || timestamp > Date.UTC(9999, 11, 31, 23, 59, 59)) {
+    throw new Error('Place the event within the supported calendar years 0100–9999.');
+  }
+  return dateString(timestamp, withTime);
+}
+
 function sourceOffsets(source: string) {
   const offsets = [0];
   for (let i = 0; i < source.length; i++) if (source[i] === '\n') offsets.push(i + 1);
@@ -553,8 +567,14 @@ function editGantt(source: string, block: DiagramBlock, edit: DiagramEdit): stri
     const milestone = edit.kind === 'milestone' || edit.kind === 'gantt-milestone';
     if (!milestone && edit.kind !== 'task' && edit.kind !== 'gantt-task') throw new Error('Choose a task or milestone.');
     const alias = nextAlias(model.tasks.map(item => item.alias), milestone ? 'milestone' : 'task');
-    const start = Math.max(0, ...model.tasks.map(item => item.end));
-    return patchSource(source, [insertAtEnd(source, block, `[${textName(edit.name, true)}] as [${alias}] ${milestone ? `happens on D+${start}` : `requires 5 days\n[${alias}] starts at D+${start}`}`)]);
+    let start = Math.max(0, ...model.tasks.map(item => item.end));
+    if (edit.position) {
+      start = Math.round(axisValueAt(block, edit.position.x));
+      if (!Number.isFinite(start) || Math.abs(start) > 100000) throw new Error('Place this task within 100000 days of the schedule start.');
+      if (model.project === undefined) start = Math.max(0, start);
+    }
+    const when = start < 0 && model.project !== undefined ? dateString(model.project + start * DAY) : `D+${start}`;
+    return patchSource(source, [insertAtEnd(source, block, `[${textName(edit.name, true)}] as [${alias}] ${milestone ? `happens on ${when}` : `requires 5 days\n[${alias}] starts at ${when}`}`)]);
   }
   if (edit.type === 'addRelation') {
     const from = byId(edit.source), to = byId(edit.target);
@@ -622,8 +642,7 @@ function editChronology(source: string, block: DiagramBlock, edit: DiagramEdit):
     const unit = event.date.length > 10 ? 1000 : DAY;
     const delta = Math.round((edit.position.x - Number(element.meta?.x)) / Number(element.meta?.timeScale) / unit) * unit;
     const timestamp = event.timestamp + delta;
-    if (!Number.isFinite(timestamp) || timestamp < Date.UTC(100, 0, 1) || timestamp > Date.UTC(9999, 11, 31, 23, 59, 59)) throw new Error('Move this event within the supported calendar years 0100–9999.');
-    return patchSource(source, [replaceSpan(source, event.dateSpan, dateString(timestamp, unit === 1000))]);
+    return patchSource(source, [replaceSpan(source, event.dateSpan, chronologyDate(timestamp, unit === 1000))]);
   }
   if (edit.type === 'rename') {
     if (!event) throw new Error('Select an event to rename.');
@@ -637,7 +656,10 @@ function editChronology(source: string, block: DiagramBlock, edit: DiagramEdit):
   }
   if (edit.type === 'addElement') {
     if (edit.kind !== 'event' && edit.kind !== 'chronology-event') throw new Error('Choose an event.');
-    const date = dateString(events.length ? Math.max(...events.map(item => item.timestamp)) + DAY : Date.UTC(2026, 0, 1));
+    const unit = edit.position && events.some(item => item.date.length > 10) ? 1000 : DAY;
+    const timestamp = edit.position ? Math.round(axisValueAt(block, edit.position.x) / unit) * unit
+      : events.length ? Math.max(...events.map(item => item.timestamp)) + DAY : Date.UTC(2026, 0, 1);
+    const date = chronologyDate(timestamp, unit === 1000);
     return patchSource(source, [insertAtEnd(source, block, `[${textName(edit.name, true)}] happens on ${date}`)]);
   }
   if (edit.type === 'deleteElement') {

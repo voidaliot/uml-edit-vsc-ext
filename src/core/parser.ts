@@ -28,7 +28,7 @@ export function detectDiagramKind(source: string, marker = 'uml'): DiagramKind {
   if (/^\s*(?:abstract\s+)?class\s|^\s*(?:enum|annotation)\s/im.test(text)) return 'class';
   if (/^\s*object\s/im.test(text)) return 'object';
   if (/^\s*state\s|\[\*\]/im.test(text)) return 'state';
-  if (/^\s*participant\s/im.test(text)) return 'sequence';
+  if (/^\s*(?:participant\s|ref\s+over\s)/im.test(text)) return 'sequence';
   if (/^\s*artifact\s/im.test(text) && /^\s*(?:node|cloud|storage)\s/im.test(text)) return 'deployment';
   if (/^\s*usecase\s|(?:^|[->]\s*)\([^\n)]+\)(?:\s|$)/im.test(text)) return 'usecase';
   if (/^\s*component\s/im.test(text) && !/^\s*artifact\s/im.test(text)) return 'component';
@@ -59,7 +59,7 @@ export function kindEvidence(source: string): Set<DiagramKind> {
     ['class', /^\s*(?:abstract\s+)?class\s|^\s*(?:enum|annotation)\s/im],
     ['object', /^\s*object\s/im],
     ['state', /^\s*state\s|\[\*\]/im],
-    ['sequence', /^\s*participant\s|^\s*(?:activate|deactivate|destroy|autonumber|return)\b|^\s*(?:alt|opt|loop|par|critical)\b|^\s*==.*==\s*$|^\s*note\s+over\s/im],
+    ['sequence', /^\s*(?:participant\s|ref\s+over\s)|^\s*(?:activate|deactivate|destroy|autonumber|return)\b|^\s*(?:alt|opt|loop|par|critical)\b|^\s*==.*==\s*$|^\s*note\s+over\s/im],
     ['usecase', /^\s*usecase\s|(?:^|[->]\s*)\([^\n)]+\)(?:\s|$)|^\s*:[^:;\n]+:(?:\s|$)/im],
     ['component', /^\s*component\s|^\s*\[[^*\]\n]+\](?:\s|$)/im],
     ['deployment', /^\s*(?:node|artifact|cloud|storage|stack|agent)\s/im],
@@ -333,6 +333,12 @@ function parseGraph(block: DiagramBlock, lines: string[]): void {
       ...(value.sourceMultiplicity ? { sourceMultiplicity: value.sourceMultiplicity.slice(1, -1) } : {}),
       ...(value.targetMultiplicity ? { targetMultiplicity: value.targetMultiplicity.slice(1, -1) } : {}),
     });
+  }
+  for (const frame of sequence?.decorations ?? []) {
+    if (frame.kind !== 'sequence-reference') continue;
+    for (const id of frame.meta?.participants as string[]) {
+      if (!elements.has(id)) elements.set(id, { id, name: id, kind: 'participant', members: [], implicit: true, startLine: frame.startLine, endLine: frame.startLine });
+    }
   }
   block.elements = [...elements.values(), ...(sequence?.decorations ?? [])];
   for (const element of block.elements) {

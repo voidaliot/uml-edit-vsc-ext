@@ -1,11 +1,13 @@
 import type { DiagramBlock, DiagramEdit, DiagramElement, DiagramKind } from '../shared/protocol';
+import { sequenceParticipantKinds } from './kinds';
+import { endpoint, linkProblem } from './authoring';
 import { parseDocument } from './parser';
 import { codeLines, isIdentifier, parseDeclaration, parseRelation, parseMemberStatement, quote, reference } from './syntax';
 import { getNativeTemplate } from './templates';
 import { familyFor } from './families/registry';
 import { editProcedure } from './procedures';
 import { editLegacyActivity } from './legacy-activity';
-import { moveSequenceEvent, sequenceInsertionLine } from './sequence';
+import { moveSequenceEvent, parseSequenceReference, sequenceInsertionLine } from './sequence';
 import { pasteInsertionLine, pasteLines } from './clipboard';
 import { setProperties } from './properties';
 import { moveToContainer } from './containment';
@@ -120,6 +122,21 @@ function relationLine(block: DiagramBlock, relationId: string): number {
   return relation.startLine;
 }
 
+/** Keep a shared reference and its body when at least one of its lifelines survives. */
+function removeSelectedLines(source: string, block: DiagramBlock, code: string[], removedLines: Set<number>, removedIds: Set<string>) {
+  const lines = source.split(/\r?\n/);
+  for (const frame of block.elements) {
+    if (frame.kind !== 'sequence-reference' || removedLines.has(frame.startLine)) continue;
+    const ref = parseSequenceReference(code[frame.startLine]);
+    if (!ref) continue;
+    const remaining = ref.participants.filter(id => !removedIds.has(id));
+    if (remaining.length === ref.participants.length) continue;
+    if (remaining.length) lines[frame.startLine] = ref.keepParticipants(remaining) + lines[frame.startLine].slice(ref.prefix.length);
+    else for (let line = frame.startLine; line <= frame.endLine; line++) removedLines.add(line);
+  }
+  return lines.filter((_, index) => !removedLines.has(index)).join(source.includes('\r\n') ? '\r\n' : '\n');
+}
+
 /** Remove a whole selection as one edit. Items that cannot be removed are skipped while others can. */
 function deleteSelection(source: string, diagramId: string, elementIds: string[], relationIds: string[], options: EditOptions): string {
   const block = parseDocument(source, { kinds: options.kind ? { [diagramId]: options.kind } : undefined }).diagrams.find(candidate => candidate.id === diagramId)!;
@@ -136,7 +153,7 @@ function deleteSelection(source: string, diagramId: string, elementIds: string[]
       try { remove.add(relationLine(block, id)); removed++; } catch (error) { failure ??= error; }
     }
     if (!removed && failure) throw failure;
-    return source.split(/\r?\n/).filter((_, index) => !remove.has(index)).join(source.includes('\r\n') ? '\r\n' : '\n');
+    return removeSelectedLines(source, block, code, remove, new Set(elementIds));
   }
   // Family adapters patch one item at a time. Work from the end of the source so
   // earlier items keep their line-derived identities while later ones go.
@@ -275,6 +292,11 @@ export function applyDiagramEdit(source: string, diagramId: string, edit: Diagra
       lines[relation.startLine] = updated;
     }
     if (alias !== element.id) {
+      for (const frame of block.elements) {
+        if (frame.kind !== 'sequence-reference') continue;
+        const ref = parseSequenceReference(code[frame.startLine]);
+        if (ref?.participants.includes(element.id)) lines[frame.startLine] = ref.renameParticipant(element.id, alias) + lines[frame.startLine].slice(ref.prefix.length);
+      }
       for (let index = block.startLine + 1; index < block.endLine; index++) {
         const member = parseMemberStatement(code[index]);
         if (member?.owner === element.id) lines[index] = lines[index].slice(0, member.ownerSpan.start) + reference(alias) + lines[index].slice(member.ownerSpan.end);
@@ -290,6 +312,32 @@ export function applyDiagramEdit(source: string, diagramId: string, edit: Diagra
   if (edit.type === 'addElement') {
     const name = nameValue(edit.name);
     if (!getNativeTemplate(block.kind)?.palette.includes(edit.kind)) throw new Error('This element type is not available for native editing in this diagram. Use the source editor for unsupported syntax.');
+    if (block.kind === 'sequence' && !sequenceParticipantKinds.includes(edit.kind) && !block.elements.some(item => endpoint(block, item))) throw new Error('Place a participant before adding a sequence event.');
+    const sequenceAt = block.kind === 'sequence' && edit.position ? sequenceInsertionLine(block, Math.max(0, Math.round((edit.position.y - 137) / 52))) : block.endLine;
+    if (block.kind === 'sequence' && ['activate', 'deactivate', 'destroy'].includes(edit.kind)) {
+      const participant = edit.parentId && findElement(block, edit.parentId);
+      if (!participant || !endpoint(block, participant)) throw new Error('Select a participant or drop this tool on a lifeline.');
+      const row = edit.position ? Math.max(0, Math.round((edit.position.y - 137) / 52)) : Number(block.meta?.sequenceRows ?? 0);
+      if (edit.kind === 'destroy') {
+        const previous = code.slice(block.startLine + 1, sequenceAt);
+        if (!previous.some(line => parseRelation(line) || /^\s*==.+==\s*$/.test(line) || /^\s*activate\s+/i.test(line) && line.trim().slice('activate '.length).trim() === reference(participant.id))) {
+          throw new Error('Place destruction after a message, a divider, or an activation of this participant.');
+        }
+      }
+      if (edit.kind === 'deactivate') {
+        let depth = 0;
+        for (const line of code.slice(block.startLine + 1, sequenceAt)) {
+          const match = line.trim().match(/^(activate|deactivate|destroy)\s+(\S+)/i);
+          if (match && match[2] === participant.id) depth = match[1].toLowerCase() === 'activate' ? depth + 1 : match[1].toLowerCase() === 'destroy' ? 0 : Math.max(0, depth - 1);
+          const call = parseRelation(line);
+          if (call?.target === participant.id && /\+\+(?:\s|:|$)/.test(line)) depth++;
+          if (call?.source === participant.id && /\s--(?:\s|:|$)/.test(line)) depth = Math.max(0, depth - 1);
+        }
+        if (!depth) throw new Error(`This participant has no open activation at row ${row + 1}.`);
+      }
+      insertAt(sequenceAt, [`${edit.kind} ${reference(participant.id)}`]);
+      return lines.join(eol);
+    }
     if (block.kind === 'mindmap' || block.kind === 'wbs') {
       const parent = edit.parentId ? findElement(block, edit.parentId) : block.elements[0];
       const parentMarker = parent ? code[parent.startLine].trim().match(/^[*+-]+/)?.[0] ?? '*' : '';
@@ -307,45 +355,71 @@ export function applyDiagramEdit(source: string, diagramId: string, edit: Diagra
     } else if (block.kind === 'activity' || block.kind === 'sdl') {
       if (/[;\r\n]/.test(name)) throw new Error('Activity names cannot contain semicolons.');
       const end = [...block.elements].reverse().find(element => element.kind === 'end');
-      const index = end?.startLine ?? block.endLine;
+      const owner = edit.parentId ? findElement(block, edit.parentId) : undefined;
+      if (owner && owner.kind !== 'partition' && !(edit.kind === 'note' && (owner.kind === 'activity' || owner.kind.startsWith('sdl-')))) throw new Error('Choose a partition or attach a note to an action.');
+      const partition = owner?.kind === 'partition' ? owner : undefined;
+      const markerIndent = partition ? (lines[partition.startLine].match(/^\s*/)?.[0] ?? '') + '  ' : '';
+      const index = owner ? owner.kind === 'partition' ? owner.endLine : owner.endLine + 1 : end?.startLine ?? block.endLine;
       if (edit.kind === 'start') {
         if (block.elements.some(element => element.kind === 'start')) throw new Error('This activity already has a start.');
         // Directives and the title stay above the flow they configure.
-        let first = block.startLine + 1;
-        while (first < block.endLine && (!code[first].trim() || /^\s*(?:title\b|skinparam\b|!|left to right|top to bottom|scale\b|hide\b|show\b)/i.test(code[first]))) first++;
-        insertAt(block.elements.length ? Math.min(first, ...block.elements.map(element => element.startLine)) : first, ['start']);
-      } else if (edit.kind === 'stop') insertAt(block.endLine, ['stop']);
+        let first = (partition?.startLine ?? block.startLine) + 1;
+        while (first < (partition?.endLine ?? block.endLine) && (!code[first].trim() || /^\s*(?:title\b|skinparam\b|!|left to right|top to bottom|scale\b|hide\b|show\b)/i.test(code[first]))) first++;
+        const at = !partition && block.elements.length ? Math.min(first, ...block.elements.map(element => element.startLine)) : first;
+        insertAt(at, [markerIndent + 'start']);
+      } else if (edit.kind === 'stop') insertAt(partition?.endLine ?? block.endLine, [markerIndent + 'stop']);
       else if (edit.kind === 'decision') {
         if (/[()]/.test(name)) throw new Error('Decision names cannot contain parentheses in inline editing.');
         insertAt(index, [`if (${name}) then (yes)`, '  :Action;', 'else (no)', '  :Alternative;', 'endif']);
       } else if (edit.kind.startsWith('sdl-')) insertAt(index, [`:${name}; <<${edit.kind.slice(4)}>>`]);
+      else if (edit.kind === 'note') insertAt(index, [`note right: ${name}`]);
+      else if (edit.kind === 'swimlane') {
+        if (/[|]/.test(name)) throw new Error('A swimlane name cannot contain a vertical bar.');
+        // PlantUML requires a lane before the first action once a diagram uses swimlanes.
+        // An unnamed lane keeps existing steps unassigned when adding the first named lane.
+        const first = block.elements.find(item => item.kind !== 'swimlane' && !item.meta?.standaloneTitle);
+        const directive = code.slice(block.startLine + 1, index).reverse().find(line => /^\s*\|(?:#\w+\|)?[^|]+\|\s*$/.test(line));
+        const existingFlow = first && first.startLine <= index;
+        const restore = directive?.trim() ?? (existingFlow ? '| |' : undefined);
+        insertAt(index, [`|${name}|`, '  :Action;', ...(restore ? [restore] : [])]);
+        if (!directive && existingFlow) insertAt(first.startLine, ['| |']);
+      } else if (edit.kind === 'switch') {
+        if (/[()]/.test(name)) throw new Error('A switch condition cannot contain parentheses here.');
+        insertAt(index, [`switch (${name})`, 'case (first)', '  :Action;', 'case (other)', '  :Alternative;', 'endswitch']);
+      } else if (edit.kind === 'split') insertAt(index, ['split', `  :${name};`, 'split again', '  :Parallel action;', 'end split']);
       else if (edit.kind === 'while') insertAt(index, [`while (${name}) is (yes)`, '  :Action;', 'endwhile (no)']);
       else if (edit.kind === 'repeat') insertAt(index, ['repeat', '  :Action;', `repeat while (${name}) is (yes) not (no)`]);
       else if (edit.kind === 'fork') insertAt(index, ['fork', `  :${name};`, 'fork again', '  :Parallel action;', 'end fork']);
       else if (edit.kind === 'partition') insertAt(index, [`partition ${quote(name)} {`, '  :Action;', '}']);
       else insertAt(index, [`:${name};`]);
-    } else if (block.kind === 'sequence' && ['alt', 'loop', 'opt', 'divider'].includes(edit.kind)) {
-      insertAt(block.endLine, edit.kind === 'divider' ? [`== ${name} ==`] : [`${edit.kind} ${name}`, 'end']);
+    } else if (block.kind === 'sequence' && edit.kind === 'ref') {
+      const participants = block.elements.filter(item => endpoint(block, item));
+      const owner = edit.parentId ? participants.find(item => item.id === edit.parentId) : participants[0];
+      if (!owner) throw new Error('Add or choose a participant for this reference.');
+      const span = !edit.parentId && participants.length > 1 ? [owner, participants[participants.length - 1]] : [owner];
+      insertAt(sequenceAt, [`ref over ${span.map(item => reference(item.id)).join(', ')} : ${name}`]);
+    } else if (block.kind === 'sequence' && ['alt', 'loop', 'opt', 'par', 'break', 'critical', 'group', 'delay', 'divider'].includes(edit.kind)) {
+      insertAt(sequenceAt, edit.kind === 'divider' ? [`== ${name} ==`] : edit.kind === 'delay' ? [`... ${name} ...`] : [`${edit.kind} ${name}`, 'end']);
     } else {
       const id = edit.kind === 'note' ? newId(block, edit.kind) : aliasFor(block, edit.kind, name);
       let index = block.endLine;
       let indent = '';
-      if (edit.parentId) {
+      if (edit.parentId && block.kind !== 'sequence') {
         const parent = findElement(block, edit.parentId);
-        if (parent.endLine <= parent.startLine || !/^\s*}\s*$/.test(code[parent.endLine])) throw new Error('Add to a container with an existing block, or use the source editor.');
-        index = parent.endLine;
-        indent = (lines[parent.startLine].match(/^\s*/)?.[0] ?? '') + '  ';
+        if (!parent.meta?.container) throw new Error('Choose a container with an existing body.');
+        [index, indent] = scopeInsertion(block, code, lines, parent.id);
       } else if (block.kind === 'sequence') {
         // Participants must be declared before their first message.
         index = block.relations[0]?.startLine ?? block.endLine;
       }
-      const declaration = id === name ? `${indent}${edit.kind} ${id}` : `${indent}${edit.kind} ${quote(name)} as ${id}`;
+      const keyword = edit.kind === 'composite state' ? 'state' : edit.kind;
+      const declaration = id === name ? `${indent}${keyword} ${id}` : `${indent}${keyword} ${quote(name)} as ${id}`;
       const hasMembers = memberKinds.has(edit.kind) && block.kind !== 'sequence' && !(edit.kind === 'interface' && ['component', 'deployment'].includes(block.kind));
       if (edit.kind === 'note' && block.kind === 'sequence') {
-        const participant = block.elements.find(element => element.kind !== 'note');
+        const participant = edit.parentId ? block.elements.find(item => item.id === edit.parentId && endpoint(block, item)) : block.elements.find(item => endpoint(block, item));
         if (!participant) throw new Error('Create a participant before adding a sequence note.');
-        insertAt(index, [`note over ${reference(participant.id)} : ${name}`]);
-      } else if (edit.kind === 'package') insertAt(index, [`${declaration} {`, `${indent}}`]);
+        insertAt(edit.position ? sequenceAt : index, [`note over ${reference(participant.id)} : ${name}`]);
+      } else if (['package', 'namespace', 'frame', 'rectangle', 'composite state'].includes(edit.kind)) insertAt(index, [`${declaration} {`, `${indent}}`]);
       else insertAt(index, hasMembers ? [`${declaration} {`, `${indent}}`] : [declaration]);
     }
     return lines.join(eol);
@@ -360,7 +434,12 @@ export function applyDiagramEdit(source: string, diagramId: string, edit: Diagra
       if (element.meta.multiline) lines.splice(element.startLine + 1, element.endLine - element.startLine - 1, name);
       else lines[element.startLine] = line.slice(0, line.indexOf(':') + 1) + ' ' + name;
     } else if (element.kind.startsWith('sequence-')) {
-      if (element.kind === 'sequence-fragment') lines[element.startLine] = line.replace(/^(\s*)(alt|opt|loop|par|break|critical|group|ref)\b.*$/i, (_all, indent, type) => `${indent}${type} ${name.replace(new RegExp(`^${type}\\s+`, 'i'), '')}`);
+      if (element.kind === 'sequence-reference') {
+        const ref = parseSequenceReference(code[element.startLine]);
+        if (!ref) throw new Error('Edit this reference in the source panel.');
+        if (element.meta?.multiline) lines.splice(element.startLine + 1, element.endLine - element.startLine - 1, name);
+        else lines[element.startLine] = ref.prefix + ': ' + name + line.slice(code[element.startLine].trimEnd().length);
+      } else if (element.kind === 'sequence-fragment') lines[element.startLine] = line.replace(/^(\s*)(alt|opt|loop|par|break|critical|group)\b.*$/i, (_all, indent, type) => `${indent}${type} ${name.replace(new RegExp(`^${type}\\s+`, 'i'), '')}`);
       else if (element.kind === 'sequence-divider') lines[element.startLine] = /^\s*else\b/.test(line) ? `else ${name}` : `== ${name} ==`;
       else if (element.kind === 'sequence-delay') lines[element.startLine] = `... ${name} ...`;
       else if (element.kind === 'sequence-note') {
@@ -442,13 +521,17 @@ export function applyDiagramEdit(source: string, diagramId: string, edit: Diagra
   if (edit.type === 'addRelation' || edit.type === 'editRelation') {
     if (['activity', 'sdl', 'mindmap', 'wbs'].includes(block.kind)) throw new Error('This diagram derives connections from its source structure. Edit the structure in the source panel.');
     if (typeof edit.label !== 'string' || /[\r\n\u0000]/.test(edit.label)) throw new Error('Relationship labels must fit on one line.');
-    if (!relationArrows.has(edit.arrow)) throw new Error('Choose a supported relationship style.');
+    if (!relationArrows.has(edit.arrow) && !(edit.type === 'editRelation' && block.relations.some(item => item.id === edit.relationId && item.arrow === edit.arrow))) throw new Error('Choose a supported relationship style.');
     if (edit.type === 'addRelation') {
       // A state machine's initial and final symbols exist only as the [*] end of a transition.
       const pseudo = (id: string) => id === '[*]' && block.kind === 'state';
       if (pseudo(edit.source) && pseudo(edit.target)) throw new Error('Connect the initial or final symbol to a state.');
       const from = pseudo(edit.source) ? undefined : findElement(block, edit.source);
       const to = pseudo(edit.target) ? undefined : findElement(block, edit.target);
+      if (from && to) {
+        const problem = linkProblem(block, from, to);
+        if (problem) throw new Error(problem);
+      }
       const endpoint = (element: DiagramElement | undefined) => !element || ['start', 'end'].includes(element.kind) ? '[*]' : reference(element.id);
       if (edit.sequenceRow !== undefined && (block.kind !== 'sequence' || !Number.isSafeInteger(edit.sequenceRow) || edit.sequenceRow < 0 || edit.sequenceRow > 20000)) throw new Error('Choose a valid sequence row.');
       const text = `${endpoint(from)} ${edit.arrow} ${endpoint(to)}${edit.label.trim() ? ` : ${edit.label.trim()}` : ''}`;
@@ -483,6 +566,6 @@ export function applyDiagramEdit(source: string, diagramId: string, edit: Diagra
   }
 
   if (edit.type === 'deleteRelation') return removeLines(new Set([relationLine(block, edit.relationId)]));
-  if (edit.type === 'deleteElement') return removeLines(removalLines(block, code, findElement(block, edit.elementId)));
+  if (edit.type === 'deleteElement') return removeSelectedLines(source, block, code, removalLines(block, code, findElement(block, edit.elementId)), new Set([edit.elementId]));
   throw new Error('Unknown diagram edit.');
 }

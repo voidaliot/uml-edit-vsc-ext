@@ -9,3 +9,5 @@ export const declarationKinds: ReadonlySet<DiagramKind> = new Set<DiagramKind>([
 
 /** A state machine's initial and final symbols: they exist only as the `[*]` end of a transition. */
 export const pseudoKinds: ReadonlySet<string> = new Set(['start', 'end']);
+
+export const sequenceParticipantKinds = ['participant', 'actor', 'boundary', 'control', 'entity', 'database', 'collections', 'queue'];

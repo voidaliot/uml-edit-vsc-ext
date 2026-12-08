@@ -10,7 +10,7 @@ Native, editable UML diagrams built with React Flow and synchronized with PlantU
 
 1. Install the VSIX with **Extensions → Install from VSIX…**.
 2. Open a `.puml`, `.plantuml`, `.pu`, or `.iuml` file, or run **Aliot UML: New Diagram**.
-3. Double-click a name or member compartment to edit it. Add elements from the outline palette or by right-clicking the canvas. Drag handles to connect supported elements. Select with a click, Shift/Ctrl-click, a marquee or Ctrl/Cmd+A, and press Delete to remove the selection.
+3. Double-click a name or member compartment to edit it. Drag shapes from the shape library onto the canvas, select a tool with Enter, or right-click a location to add there. A drop on a compatible owner adds a child. Drag a handle to an endpoint or choose **Connect elements** and select From and To. The [compatibility matrix](graphical-compatibility.md) lists each family’s placements and connections. Select with a click, Shift/Ctrl-click, a marquee or Ctrl/Cmd+A, and press Delete to remove the selection.
 4. Use the source editor to edit PlantUML inside the canvas. **Source file** also opens the text document alongside the diagram. Text edits update the diagram immediately; diagram edits use VS Code's dirty-state handling and save with Ctrl/Cmd+S.
 5. Move elements freely. Manual placements are saved automatically in a layout file next to the diagram.
 
@@ -154,11 +154,14 @@ With `--model`, external file changes update the canvas, diagram edits are writt
 npx playwright install chromium
 npm run test:web
 npm run test:native
+npm run test:native:gestures
 npm run test:corpus
 npm run test:corpus -- --examples /path/to/plantuml-examples/doc
 node scripts/compare-layouts.mjs --examples /path/to/plantuml-examples/doc --phase updated
 npm run package
 ```
+
+The gesture test opens the Order example through the VS Code Explorer in a disposable workspace. It checks palette placement, movement, a handle-to-body link, rejection of an invalid drop, undo, redo, save and reopen. It downloads VS Code 1.104.3 by default. Set `VSCODE_EXECUTABLE_PATH` to reuse that binary and `UML_SCREENSHOTS` to choose the capture folder. On headless Linux, run it under Xvfb.
 
 Corpus checks report native syntax coverage; they do not invoke an external renderer. The supplied examples currently contain 37 diagram-bearing files that parse natively, three engine utility listings and one shared style file. The report lists each input and its diagnostics. Browser tests create, rename, move, add and remove elements for every starter family, with separate real-file synchronization tests. These checks do not establish exhaustive PlantUML grammar compatibility.
 

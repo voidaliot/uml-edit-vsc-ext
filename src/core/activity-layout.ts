@@ -35,7 +35,10 @@ function measure(element: DiagramElement): Size {
   if (element.kind === 'end') return { width: 22, height: 22 };
   if (element.kind === 'merge' && !element.name) return { width: 20, height: 20 };
   if (element.kind === 'fork' || element.kind === 'join') return { width: 96, height: 6 };
-  if (element.kind === 'decision') return textSize(element.name, 120, 240, 48);
+  if (element.kind === 'decision') {
+    const label = textSize(element.name, 76, 144, 8);
+    return { width: label.width * 2, height: (label.height - 12) * 2 };
+  }
   if (element.kind === 'note') return textSize(element.name, 140, 240, 28);
   // SDL and named merge shapes pad their labels 18px per side, plus slack for wider fallback fonts.
   if (element.kind.startsWith('sdl-') || element.kind === 'merge') return textSize(element.name, 120, 220, 44);

@@ -1,4 +1,5 @@
 import type { DiagramBlock, DiagramEdit, DiagramElement, DiagramKind, DiagramRelation, DiagramTemplate, Point } from '../../shared/protocol';
+import { architectureArrow, architectureRelations, archimateDeclarations, c4Declarations, dotShapes, isArchitectureAlias } from './architecture-tools';
 import type { NativeFamily } from './types';
 
 type Span = { start: number; end: number };
@@ -50,6 +51,22 @@ function args(t: Token): { value: string; span: Span }[] {
   add(end); return result;
 }
 function attributes(text: string) { const result: Record<string, string> = Object.create(null); for (const m of text.matchAll(/([\w/]+)\s*=\s*("(?:\\.|[^"\\])*"|[^,\]\s]+)/g)) result[m[1]] = uq(m[2]); return result; }
+/** Patch one DOT/nwdiag attribute without rewriting endpoints, ports, sibling attributes or comments. */
+function setAttribute(source: string, span: Span, key: string, value: string): { span: Span; value: string } {
+  const raw = source.slice(span.start, span.end), code = maskComments(raw);
+  let existing: Span | undefined;
+  for (const match of code.matchAll(/"(?:\\.|[^"\\])*"|([\w/]+)\s*=\s*("(?:\\.|[^"\\])*"|[^,\];\s]+)/g)) {
+    if (match[1] === key) {
+      const end = span.start + match.index + match[0].length;
+      existing = { start: end - match[2].length, end };
+    }
+  }
+  if (existing) return { span: existing, value: q(value) };
+  const end = span.end - (code.endsWith(']') ? 1 : 0);
+  const expression = `${key}=${q(value)}`;
+  const insertion = code.endsWith(']') ? (/\[\s*\]$/.test(code) ? '' : ', ') + expression : ` [${expression}]`;
+  return { span: { start: end, end }, value: insertion };
+}
 function labelSpan(t: Token, text: string, last = false): Span { const i = last ? t.text.lastIndexOf(text) : t.text.indexOf(text); return { start: t.start + i, end: t.start + i + text.length }; }
 function add(block: DiagramBlock, t: Token, id: string, name: string, kind: string, extra: ElementMeta = {}, members: string[] = [], parentId?: string) {
   const existing = block.elements.find(e => e.id === id); if (existing) return existing;
@@ -62,27 +79,75 @@ function relation(block: DiagramBlock, t: Token, source: string, target: string,
 }
 function ignored(text: string) { return /^(?:@|!|title\b|caption\b|legend\b|endlegend\b|skinparam\b|hide\b|show\b|left to right\b|top to bottom\b|LAYOUT_|SHOW_|Add\w+\s*\(|Update\w+\s*\(|Lay_|scale\b|sprite\b|<style>|<\/style>)/i.test(text); }
 
+// Read both sides of "as" as complete tokens. Stereotypes, colours and links may
+// surround the alias; their original text stays outside the editable label span.
+function directArchitectureDeclaration(t: Token) {
+  const header = /^(package|rectangle|frame|node|archimate)\s+(?:#(\w+)\s+)?("(?:\\.|[^"\\])*"|[\w.]+)/id.exec(t.text);
+  if (!header) return;
+  const archimate = header[1].toLowerCase() === 'archimate';
+  let name = header[3], id = uq(name), label = header.indices![3]!, explicit = false, stereotype: string | undefined;
+  const suffix = /\s*(?:as\s+("(?:\\.|[^"\\])*"|[\w.]+)|<<([^>]+)>>|\[\[[^\]]*\]\]|[#$][^\s<[#]+)/idy;
+  let at = header[0].length;
+  while (at < t.text.length) {
+    suffix.lastIndex = at;
+    const part = suffix.exec(t.text);
+    if (!part) return;
+    // A tag or keyword needs whitespace here. Inside a would-be identifier it is not a suffix.
+    if (/^(?:as\b|[#$])/i.test(part[0])) return;
+    at = suffix.lastIndex;
+    if (part[1]) {
+      if (explicit) return;
+      explicit = true;
+      if (part[1].startsWith('"')) {
+        if (name.startsWith('"')) return;
+        name = part[1]; label = part.indices![1]!;
+      } else id = part[1];
+      if (!isArchitectureAlias(id)) return;
+    } else if (part[2]) stereotype = part[2];
+  }
+  if (archimate && !explicit || !explicit && !name.startsWith('"') && !isArchitectureAlias(id)) return;
+  return { archimate, id, name: uq(name), labelSpan: { start: t.start + label[0], end: t.start + label[1] }, explicit, stereotype, color: header[2] };
+}
+
 function macros(block: DiagramBlock) {
   const stack: (DiagramElement | undefined)[] = []; let pending: DiagramElement | undefined;
-  for (const t of tokens(block)) {
+  const statements = tokens(block);
+  for (const [index, t] of statements.entries()) {
     if (t.text === '{') { stack.push(pending); if (pending) meta(pending).body = { start: t.end, end: t.end }; pending = undefined; continue; }
     if (t.text === '}') { const parent = stack.pop(); if (parent) { meta(parent).declaration!.end = t.end; meta(parent).body!.end = t.start; parent.endLine = t.line; } continue; }
     const m = t.text.match(/^([\w]+)\s*\(/); if (!m) {
-      const container = t.text.match(/^(?:package|rectangle|frame|node)\s+("(?:\\.|[^"\\])*"|[\w.]+)(?:\s+as\s+(\w+))?/);
-      if (container) { pending = add(block, t, container[2] || uq(container[1]), uq(container[1]), `${block.kind}-boundary`, { labelSpan: labelSpan(t, container[1]), quoted: true, suffix: container[2] ? '' : ` as ${uq(container[1])}`, container: true, width: 540, height: 280 }, [], stack.filter(Boolean).at(-1)?.id); continue; }
+      if (/^(?:package|rectangle|frame|node)\s/i.test(t.text) || block.kind === 'archimate' && /^archimate\s/i.test(t.text)) {
+        const direct = directArchitectureDeclaration(t);
+        if (!direct) {
+          pending = undefined; block.graphical = false;
+          block.warnings.push(`Line ${t.line + 1}: This architecture declaration needs a supported identifier alias or source editing.`);
+          continue;
+        }
+        const parent = stack.filter(Boolean).at(-1)?.id;
+        if (direct.archimate) {
+          add(block, t, direct.id, direct.name, 'archimate-' + (direct.stereotype || direct.color || 'element').toLowerCase(), { labelSpan: direct.labelSpan, quoted: true, layer: direct.color || direct.stereotype?.split('-')[0], shape: direct.stereotype }, [], parent);
+        } else {
+          pending = add(block, t, direct.id, direct.name, `${block.kind}-boundary`, { labelSpan: direct.labelSpan, quoted: true, suffix: direct.explicit ? '' : ` as ${direct.id}`, container: true, width: 540, height: 280 }, [], parent);
+        }
+        continue;
+      }
       if (block.kind === 'archimate') {
-        const direct = t.text.match(/^archimate\s+(?:#(\w+)\s+)?("(?:\\.|[^"\\])*"|\w+)\s+as\s+(\w+)(?:\s+<<([^>]+)>>)?/i);
-        if (direct) { add(block, t, direct[3], uq(direct[2]), 'archimate-' + (direct[4] || direct[1] || 'element').toLowerCase(), { labelSpan: labelSpan(t, direct[2]), quoted: true, layer: direct[1] || direct[4]?.split('-')[0], shape: direct[4] }, [], stack.filter(Boolean).at(-1)?.id); continue; }
-        const edge = t.text.match(/^(\w+)\s+([<|o*+.#=\-]+>?)\s+(\w+)(?:\s*:\s*(.*))?$/); if (edge) relation(block, t, edge[1], edge[3], edge[4] || '', edge[2]);
+        const edge = t.text.match(/^([\w.]+)\s+([<|o*+.#=\-]+>?)\s+([\w.]+)(?:\s*:\s*(.*))?$/); if (edge) relation(block, t, edge[1], edge[3], edge[4] || '', edge[2]);
       }
       continue;
     }
     const command = m[1], a = args(t);
-    if (/^(?:Bi)?Rel(?:_|$)/i.test(command)) { const arrow = /^Bi/.test(command) ? '<-->' : /_Back/.test(command) ? '<--' : /Composition/.test(command) ? '*--' : /Aggregation/.test(command) ? 'o--' : /Realization/.test(command) ? '..|>' : '-->'; if (a.length >= 2) relation(block, t, a[0].value, a[1].value, a[2]?.value || '', arrow, { macro: command, args: a.map(x => x.span) }); continue; }
+    if (/^(?:Bi)?Rel(?:_|$)/i.test(command)) {
+      if (a.length >= 2) {
+        const edge = relation(block, t, a[0].value, a[1].value, a[2]?.value ?? '', architectureArrow(block.kind, command), { macro: command, args: a.map(x => x.span) });
+        edge.meta = { macro: command };
+      }
+      continue;
+    }
     if (ignored(t.text)) continue;
     const valid = block.kind === 'c4' ? /^(?:Person|System|Container|Component|Boundary|Enterprise|Deployment|Node)/.test(command) : /^(?:Business|Application|Technology|Physical|Motivation|Strategy|Implementation|Junction|Group|Other)/.test(command);
     if (!valid || a.length < 2) { block.graphical = false; block.warnings.push(`Line ${t.line + 1}: The custom macro ${command} has no native definition. Its source is preserved.`); continue; }
-    const container = /Boundary|^Group(?:ing)?$|Deployment_Node|^Node$/.test(command); const shape = /(?:Db|Database)/i.test(command) ? 'database' : /Queue/.test(command) ? 'queue' : /^Person/.test(command) ? 'person' : /Actor/.test(command) ? 'actor' : /Junction/.test(command) ? 'ellipse' : /Service/.test(command) ? 'service' : /Process/.test(command) ? 'process' : 'box';
+    const container = statements[index + 1]?.text === '{' || /Boundary|^Group(?:ing)?$|^Other_Grouping$|Deployment_Node|^Node$/.test(command); const shape = /(?:Db|Database)/i.test(command) ? 'database' : /Queue/.test(command) ? 'queue' : /^Person/.test(command) ? 'person' : /Actor/.test(command) ? 'actor' : /Junction/.test(command) ? 'ellipse' : /Service/.test(command) ? 'service' : /Process/.test(command) ? 'process' : 'box';
     const members = a.slice(2).map(x => x.value).filter(Boolean); const detailLines = members.slice(0, 2).reduce((n, s) => n + s.split('\n').reduce((k, part) => k + Math.ceil(part.length / 29), 0), 0);
     const element = add(block, t, a[0].value, a[1].value, `${block.kind}-${container ? 'boundary' : shape}`, { macro: command, args: a.map(x => x.span), labelSpan: a[1].span, quoted: true, container, shape, layer: command.split('_')[0], external: /_Ext/.test(command), editMembers: !container, width: container ? 540 : 220, height: container ? 300 : Math.max(shape === 'person' ? 190 : 130, (shape === 'person' ? 142 : 76) + detailLines * 18) }, members, stack.filter(Boolean).at(-1)?.id);
     pending = container ? element : undefined;
@@ -114,7 +179,7 @@ function network(block: DiagramBlock) {
   const stack: (DiagramElement | undefined)[] = []; let pending: DiagramElement | undefined;
   for (const t of tokens(block)) {
     if (t.text === '{') { stack.push(pending); if (pending) meta(pending).body = { start: t.end, end: t.end }; pending = undefined; continue; }
-    if (t.text === '}') { const p = stack.pop(); if (p) { meta(p).body!.end = t.start; meta(p).declaration!.end = t.end; p.endLine = t.line; } continue; }
+    if (t.text === '}') { const p = stack.pop(); if (!stack.length) block.meta!.rootEnd = t.start; if (p) { meta(p).body!.end = t.start; meta(p).declaration!.end = t.end; p.endLine = t.line; } continue; }
     if (ignored(t.text) || /^nwdiag\b/.test(t.text)) continue;
     const net = t.text.match(/^(network|group)\s*("[^"]*"|[\w.-]+)?$/);
     if (net) { const id = `${net[1]}:${uq(net[2] || unique(block, 'group'))}`; pending = add(block, t, id, uq(net[2] || 'Group'), `network-${net[1] === 'network' ? 'bus' : 'group'}`, { labelSpan: net[2] ? labelSpan(t, net[2]) : undefined, quoted: true, container: net[1] === 'group', width: 540, height: net[1] === 'group' ? 240 : 66 }); continue; }
@@ -134,23 +199,32 @@ function dot(block: DiagramBlock) {
   const stack: (DiagramElement | undefined)[] = []; let pending: DiagramElement | undefined; let defaults: Record<string, string> = {};
   for (const t of tokens(block)) {
     if (t.text === '{') { stack.push(pending); if (pending) meta(pending).body = { start: t.end, end: t.end }; pending = undefined; continue; }
-    if (t.text === '}') { const p = stack.pop(); if (p) { meta(p).body!.end = t.start; meta(p).declaration!.end = t.end; p.endLine = t.line; } continue; }
-    if (ignored(t.text) || /^(?:strict\s+)?(?:di)?graph\b/.test(t.text)) continue;
+    if (t.text === '}') { const p = stack.pop(); if (!stack.length) block.meta!.rootEnd = t.start; if (p) { meta(p).body!.end = t.start; meta(p).declaration!.end = t.end; p.endLine = t.line; } continue; }
+    const header = t.text.match(/^(?:strict\s+)?(digraph|graph)(?:\s+(?:"(?:\\.|[^"\\])*"|[\w.-]+))?$/i);
+    if (header && !stack.length) { block.meta!.dotDirected = header[1].toLowerCase() === 'digraph'; continue; }
+    if (ignored(t.text)) continue;
     const group = t.text.match(/^subgraph\s+("[^"]*"|[\w.-]+)/); if (group) { pending = add(block, t, uq(group[1]), uq(group[1]).replace(/^cluster_?/, ''), 'dot-cluster', { container: true, width: 520, height: 280 }); continue; }
     if (/^node\s*\[/.test(t.text)) { defaults = { ...defaults, ...attributes(t.text) }; continue; }
     if (/^(?:edge|graph)\s*\[/.test(t.text)) continue;
     const setting = t.text.match(/^(\w+)\s*=\s*(.*)$/); if (setting) { const p = stack.filter(Boolean).at(-1); if (setting[1] === 'label' && p) { p.name = uq(setting[2]); meta(p).labelSpan = labelSpan(t, setting[2]); meta(p).quoted = true; } if (setting[1] === 'rankdir') block.meta!.direction = uq(setting[2]); continue; }
-    const idPattern = '"(?:\\\\.|[^"\\\\])*"|[\\w.-]+';
-    const edge = new RegExp(`^(${idPattern})(?::\\w+)?\\s*(->|--)\\s*([\\s\\S]*)$`).exec(t.text);
+    const idPattern = '"(?:\\\\.|[^"\\\\])*"|(?:[\\w.]|-(?![->]))+';
+    const edge = new RegExp(`^(${idPattern})(?::\\w+){0,2}\\s*(->|--)\\s*([\\s\\S]*)$`).exec(t.text);
     if (edge) {
-      const nodeText = t.text.split('[')[0]; const ids = nodeText.split(/\s*(?:->|--)\s*/).map(s => uq(s.trim().replace(/:\w+(?::\w+)?$/, ''))); const attrs = attributes(t.text);
+      const endpoint = new RegExp(`(${idPattern})(?::\\w+){0,2}\\s*(->|--)?\\s*`, 'y');
+      const ids: string[] = [];
+      let item: RegExpExecArray | null;
+      while ((item = endpoint.exec(t.text))) {
+        ids.push(uq(item[1]));
+        if (!item[2]) break;
+      }
+      const attrs = attributes(t.text);
       for (const id of ids) add(block, t, id, id, `dot-${defaults.shape || 'ellipse'}`, { implicit: true, shape: defaults.shape || 'ellipse', width: 160, height: 76 }, [], stack.filter(Boolean).at(-1)?.id);
       for (let i = 1; i < ids.length; i++) relation(block, t, ids[i - 1], ids[i], attrs.label || '', edge[2] === '->' ? '-->' : '--', { dot: true, chain: ids.length > 2 }); continue;
     }
     const node = new RegExp(`^(${idPattern})\\s*(?:\\[([\\s\\S]*)\\])?$`).exec(t.text); if (!node) continue;
     const id = uq(node[1]), attrs = { ...defaults, ...attributes(node[2] || '') }, label = t.text.match(/\blabel\s*=\s*("(?:\\.|[^"\\])*"|[^,\]\s]+)/); const existing = block.elements.find(e => e.id === id);
     if (existing && meta(existing).implicit) block.elements.splice(block.elements.indexOf(existing), 1);
-    add(block, t, id, attrs.label || id, `dot-${attrs.shape || 'ellipse'}`, { labelSpan: label ? labelSpan(t, label[1]) : undefined, quoted: true, shape: attrs.shape || 'ellipse', attributes: attrs, width: 180, height: /diamond/.test(attrs.shape || '') ? 120 : 80 }, [], stack.filter(Boolean).at(-1)?.id);
+    add(block, t, id, attrs.label || id, `dot-${attrs.shape || 'ellipse'}`, { labelSpan: label ? labelSpan(t, label[1]) : undefined, quoted: true, shape: attrs.shape || 'ellipse', attributes: attrs, width: /^(circle|doublecircle)$/.test(attrs.shape || '') ? 106 : 180, height: /^(circle|doublecircle)$/.test(attrs.shape || '') ? 106 : attrs.shape === 'diamond' ? 120 : 80 }, [], stack.filter(Boolean).at(-1)?.id);
   }
 }
 
@@ -217,12 +291,14 @@ function chart(block: DiagramBlock) {
 }
 
 function parse(block: DiagramBlock, _lines: string[]) {
-  block.elements = []; block.relations = []; block.meta = { ...block.meta, family: 'architecture', relationSpans: Object.create(null) };
+  block.elements = []; block.relations = []; block.meta = { ...block.meta, family: 'architecture', relationSpans: Object.create(null), c4Libraries: [] };
   const variables: Record<string,string> = Object.create(null), visible = maskComments(block.source).split(/\r?\n/);
   for (const t of sourceLines(block)) { const v = t.text.match(/^\s*!(\$\w+)\s*=\s*"([^"]+)"/); if (v) variables[v[1]] = v[2]; }
   for (const t of sourceLines(block)) {
     if (!visible[t.line - block.startLine]?.trim()) continue;
     const include = t.text.match(/^\s*!include\s+(\S+)/)?.[1].replace(/\$\w+/g, name => variables[name] || name);
+    const library = include?.match(/(?:^|[</])C4_(Context|Container|Component|Deployment|Dynamic|Sequence)(?:>|\.puml)$/)?.[1];
+    if (library) (block.meta.c4Libraries as string[]).push(library);
     if (include && /(?:tupadr3\/plantuml-icon-font-sprites\/|^<(?:tupadr3|office|logos|devicons)\/)/.test(include)) { if (!block.warnings.some(w => w.includes('Icon styling'))) block.warnings.push('Icon styling is represented by native shape symbols; source icon declarations are preserved.'); }
     else if (include && !/^(?:<C4\/C4_[^>]+>|<archimate\/Archimate>|https:\/\/raw\.githubusercontent\.com\/plantuml-stdlib\/C4-PlantUML\/[^\s]+\/C4_[\w]+\.puml|C4_[\w]+\.puml)$/.test(include)) { block.graphical = false; block.warnings.push(`Line ${t.line + 1}: External include has no native definition; its source remains available.`); }
     else if (/^\s*!(?:function|procedure|definelong|define|if|foreach|while|includeurl)\b/.test(t.text)) { block.graphical = false; block.warnings.push(`Line ${t.line + 1}: This custom preprocessing construct needs a native definition.`); }
@@ -261,6 +337,10 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
   if (edit.type === 'rename' && element && m) {
     const name = safeName(edit.name);
     if (block.kind === 'ditaa') { const width = Number(m.fixedLabelWidth); if (name.length > width) throw new Error(`This ASCII box has room for ${width} characters. Enlarge it in source before renaming.`); return spliceMany([{ span: m.labelSpan!, value: name.padEnd(width) }, ...((m.extraLabelSpans || []) as Span[]).map(span => ({ span, value: ' '.repeat(span.end - span.start) }))]); }
+    if (block.kind === 'network' && m.body && m.description === undefined) {
+      return insert(`${eol}  description = ${q(name)};`, m.body.start);
+    }
+    if ((block.kind === 'archimate' || block.kind === 'c4') && m.suffix && !isArchitectureAlias(element.id)) throw new Error('Give this boundary an identifier alias in source before renaming it.');
     if (m.labelSpan) return replace(m.labelSpan, (m.quoted || block.kind === 'chen' ? q(name) : name) + (m.suffix || ''));
     if (block.kind === 'jcckit') return insert(`# Aliot title: ${name}`, sourceLines(block)[1].start);
     if (m.container && m.body && (block.kind === 'dot' || block.kind === 'network')) return insert(`${eol}  ${block.kind === 'dot' ? 'label' : 'description'} = ${q(name)};`, m.body.start);
@@ -285,11 +365,70 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
   }
   if (edit.type === 'addElement') {
     const name = safeName(edit.name), kind = edit.kind.replace(new RegExp(`^${block.kind}-`), ''), id = unique(block, slug(kind)); const parent = block.elements.find(e => e.id === edit.parentId); const at = parent && meta(parent).body ? meta(parent).body!.end : undefined;
-    if (block.kind === 'c4') { const commands: Record<string,string> = { person: 'Person', system: 'System', container: 'Container', component: 'Component', database: 'ContainerDb', boundary: 'System_Boundary' }; const command = commands[kind] || 'Container'; return insert(`${command}(${id}, ${q(name)}${/Container|Component/.test(command) ? ', "Technology", "Description"' : ''})${kind === 'boundary' ? ` {${eol}}` : ''}`, at); }
-    if (block.kind === 'archimate') { const command = /^(Business|Application|Technology|Motivation|Strategy|Physical|Implementation)_/.test(kind) ? kind : kind === 'boundary' ? 'Grouping' : 'Business_Process'; return insert(`${command}(${id}, ${q(name)})${kind === 'boundary' ? ` {${eol}}` : ''}`, at); }
-    if (block.kind === 'chen') { if (kind === 'attribute') { const owner = parent || block.elements.find(e => e.kind === 'chen-entity'); if (!owner || !meta(owner).body) throw new Error('Create an entity first.'); return insert(`  ${q(name)} as ${id}`, meta(owner).body!.end); } return insert(`${kind === 'relationship' ? 'relationship' : 'entity'} ${q(name)} as ${id} {${eol}}`); }
-    if (block.kind === 'dot') return insert(`${q(id)} [label=${q(name)}, shape=${kind === 'diamond' ? 'diamond' : kind === 'box' ? 'box' : 'ellipse'}];`, at ?? graphEnd(block));
-    if (block.kind === 'network') { if (kind === 'bus' || kind === 'network') return insert(`network ${q(name)} {${eol}}`, networkEnd(block)); const net = parent || block.elements.find(e => e.kind === 'network-bus'); if (!net || !meta(net).body) throw new Error('Create a network first.'); return insert(`  ${id} [description=${q(name)}${kind === 'database' ? ', shape=database' : ''}];`, meta(net).body!.end); }
+    const insertMacro = (statement: string) => {
+      if (!edit.parentId || at !== undefined) return insert(statement, at);
+      if (!parent?.meta?.container) throw new Error('Drop this shape on an architecture boundary or on empty canvas.');
+      // Open a bare boundary without moving any trailing comment into the new declaration.
+      const end = meta(parent).declaration!.end;
+      const lineEnd = block.source.indexOf('\n', end);
+      const closing = lineEnd < 0 ? block.source.length : lineEnd - (block.source[lineEnd - 1] === '\r' ? 1 : 0);
+      const trailing = block.source.slice(end, closing);
+      if (trailing.trim() && !/^\s*'/.test(trailing)) throw new Error('Put this boundary on its own line before adding children.');
+      return replace({ start: end, end: closing }, ` {${trailing}${eol}  ${statement}${eol}}`);
+    };
+    if (block.kind === 'c4') {
+      if (!Object.hasOwn(c4Declarations, kind)) throw new Error('Choose a C4 shape from the library.');
+      const command = c4Declarations[kind];
+      const group = /Boundary|^Deployment_Node$/.test(command);
+      const statement = `${command}(${id}, ${q(name)})${group ? ` {${eol}}` : ''}`;
+      const next = insertMacro(statement);
+      const library = missingC4Library(command, block.meta?.c4Libraries as string[]);
+      if (!library) return next;
+      // A component macro in a context file needs the component library when opened by PlantUML.
+      const first = offset + sourceLines(block)[1].start;
+      return next.slice(0, first) + `!include <C4/C4_${library}>${eol}` + next.slice(first);
+    }
+    if (block.kind === 'archimate') {
+      if (!archimateDeclarations.includes(kind)) throw new Error('Choose an ArchiMate element from the library.');
+      const command = kind === 'boundary' ? 'Grouping' : kind;
+      return insertMacro(`${command}(${id}, ${q(name)})${['Grouping', 'Group', 'Other_Grouping'].includes(command) ? ` {${eol}}` : ''}`);
+    }
+    if (block.kind === 'chen') {
+      if (kind === 'attribute') {
+        const owner = parent ?? block.elements.find(e => e.kind === 'chen-entity');
+        if (!owner || !meta(owner).body) throw new Error('Add an attribute to an entity, relationship or compound attribute with a body.');
+        let n = 1;
+        while (block.elements.some(e => e.id === `${owner.id}.attribute_${n}`)) n++;
+        return insert(`  ${q(name)} as attribute_${n}`, meta(owner).body!.end);
+      }
+      return insert(`${kind === 'relationship' ? 'relationship' : 'entity'} ${q(name)} as ${id} {${eol}}`);
+    }
+    if (block.kind === 'dot') {
+      if (kind !== 'cluster' && !dotShapes.includes(kind)) throw new Error('Choose a DOT shape from the library.');
+      const declaration = kind === 'cluster' ? `subgraph ${id} {${eol}  label=${q(name)};${eol}}` : `${q(id)} [label=${q(name)}, shape=${kind}];`;
+      if (block.meta?.dotDirected === undefined && !block.elements.length) return insert(`digraph {${eol}  ${declaration}${eol}}`);
+      return insert(declaration, at ?? graphEnd(block));
+    }
+    if (block.kind === 'network') {
+      if (kind === 'group') {
+        const bus = parent ?? block.elements.find(e => e.kind === 'network-bus');
+        if (!bus || bus.kind !== 'network-bus' || !meta(bus).body) throw new Error('Choose a bus for the network group.');
+        let n = 1;
+        while (block.elements.some(e => e.id === `group:group_${n}`)) n++;
+        return insert(`  group group_${n} {${eol}    description = ${q(name)};${eol}  }`, meta(bus).body!.end);
+      }
+      if (kind === 'bus' || kind === 'network') {
+        if (block.elements.some(e => e.kind === 'network-bus' && e.name === name)) throw new Error('A network with that name already exists.');
+        let alias = slug(name);
+        for (let n = 2; block.elements.some(e => e.id === `network:${alias}`); n++) alias = slug(name) + n;
+        const declaration = `network ${alias} {${eol}  description = ${q(name)};${eol}}`;
+        if (!block.elements.length && block.meta?.rootEnd === undefined) return insert(`nwdiag {${eol}  ${declaration}${eol}}`);
+        return insert(declaration, networkEnd(block));
+      }
+      const net = parent ?? block.elements.find(e => e.kind === 'network-bus');
+      if (!net || !meta(net).body || !['network-bus', 'network-group'].includes(net.kind)) throw new Error('Create a network first, then add a device to it.');
+      return insert(`  ${id} [description=${q(name)}${['database', 'cloud'].includes(kind) ? `, shape=${kind}` : ''}];`, meta(net).body!.end);
+    }
     if (block.kind === 'board') { if (kind === 'column') return insert(name); const owner = parent || block.elements.find(e => e.kind === 'board-column'); if (!owner) return insert(`Backlog${eol}+ ${name}`); const rows = sourceLines(block); let line = rows.findIndex(t => t.line === owner.startLine) + 1; while (line < rows.length - 1 && (rows[line].text.match(/^\s*(\+*)/)?.[1].length || 0) > Number(owner.meta?.depth)) line++; return insert(`${'+'.repeat(Number(owner.meta?.depth) + 1)} ${name}`, rows[line].start); }
     if (block.kind === 'git') { let n = 1; while (block.elements.some(e => e.id === n.toString(16).padStart(7, '0'))) n++; return insert(`* ${n.toString(16).padStart(7, '0')} ${name}`, sourceLines(block)[1].start); }
     if (block.kind === 'ditaa') { const width = Math.max(16, name.length + 4), border = '+' + '-'.repeat(width) + '+', marker = kind === 'document' ? '{d}' : kind === 'database' ? '{s}' : ''; return insert(`${eol}${border}${eol}| ${name.padEnd(width - 2)} |${eol}${marker ? `| ${marker.padEnd(width - 2)} |${eol}` : ''}${border}`); }
@@ -297,34 +436,101 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
   }
   if (edit.type === 'addRelation') {
     const a = block.elements.find(e => e.id === edit.source), b = block.elements.find(e => e.id === edit.target); if (!a || !b) throw new Error('Both relationship endpoints must exist.');
-    if (block.kind === 'c4') return insert(`Rel(${a.id}, ${b.id}, ${q(edit.label)})`);
-    if (block.kind === 'archimate') return insert(`Rel_Association(${a.id}, ${b.id}, ${q(edit.label)})`);
-    if (block.kind === 'chen') { if (!/^(?:\d+|[NMnm]|\([\dNMnm]+,[\dNMnm]+\))$/.test(edit.label || 'N')) throw new Error('Chen relationship labels are cardinalities, for example 1, N, or (0,N).'); return insert(`${a.id} -${edit.label || 'N'}- ${b.id}`); }
-    if (block.kind === 'dot') return insert(`${q(a.id)} ${/digraph/.test(block.source) ? '->' : '--'} ${q(b.id)} [label=${q(edit.label)}];`, graphEnd(block));
-    if (block.kind === 'network') { const bus = a.kind === 'network-bus' ? a : b.kind === 'network-bus' ? b : undefined; if (bus) { const device = bus === a ? b : a; return insert(`  ${q(device.id)}${edit.label ? ` [address=${q(edit.label)}]` : ''};`, meta(bus).body!.end); } return insert(`${q(a.id)} -- ${q(b.id)};`, networkEnd(block)); }
+    if (block.kind === 'c4' || block.kind === 'archimate') {
+      if (!isArchitectureAlias(a.id) || !isArchitectureAlias(b.id)) throw new Error('Give both architecture endpoints identifier aliases in source first.');
+      const options = architectureRelations[block.kind]!;
+      // Earlier clients sent a plain directed arrow for the family's default macro.
+      const macro = edit.arrow === '-->' ? options[0][0] : edit.arrow;
+      if (!options.some(([token]) => token === macro)) throw new Error('Choose a relationship from this architecture library.');
+      return insert(`${macro}(${a.id}, ${b.id}, ${q(edit.label)})`);
+    }
+    if (block.kind === 'chen') {
+      if (!(a.kind === 'chen-entity' && b.kind === 'chen-relationship' || a.kind === 'chen-relationship' && b.kind === 'chen-entity')) throw new Error('Connect an entity to a relationship. Attributes belong to their owner.');
+      if (![a.id, b.id].every(id => /^\w+$/.test(id))) throw new Error('Give each Chen endpoint an identifier alias in source first.');
+      return insert(`${a.id} -${chenCardinality(edit.label)}- ${b.id}`);
+    }
+    if (block.kind === 'dot') return insert(`${q(a.id)} ${block.meta?.dotDirected === false ? '--' : '->'} ${q(b.id)} [label=${q(edit.label)}];`, graphEnd(block));
+    if (block.kind === 'network') {
+      const bus = a.kind === 'network-bus' ? a : b.kind === 'network-bus' ? b : undefined;
+      const device = bus === a ? b : a;
+      if (a === b || [a, b].some(e => e.kind === 'network-group') || device.kind === 'network-bus') throw new Error('Connect a device to a bus or to another device.');
+      if (bus) {
+        if (!meta(bus).body) throw new Error('Add a network block before connecting devices.');
+        if (block.relations.some(r => r.source === bus.id && r.target === device.id)) throw new Error('This device already belongs to this network.');
+        return insert(`  ${networkId(device.id)}${edit.label ? ` [address=${q(edit.label)}]` : ''};`, meta(bus).body!.end);
+      }
+      if (edit.label) throw new Error('Peer links have no label. Enter an address on a device’s network membership.');
+      return insert(`${networkId(a.id)} -- ${networkId(b.id)};`, networkEnd(block));
+    }
     throw new Error('Relationships in this format are derived from its structure. Edit the source structure to change them.');
   }
   if (edit.type === 'deleteRelation' || edit.type === 'editRelation') {
     const r = block.relations.find(r => r.id === edit.relationId); if (!r) throw new Error('This relationship no longer exists.'); const rm = (block.meta!.relationSpans as Record<string,ElementMeta>)[r.id]; if (rm.derived && !rm.membership) throw new Error('This relationship follows the document structure. Edit its source structure.'); if (rm.chain) throw new Error('Split this DOT edge chain in the source panel before editing one segment.');
-    if (edit.type === 'deleteRelation') return replace(rm.declaration!, '');
-    if (rm.macro) { const a = rm.args || []; if (a[2]) return replace(a[2], q(edit.label)); return replace(rm.declaration!, `${rm.macro}(${r.source}, ${r.target}, ${q(edit.label)})`); }
-    if (block.kind === 'dot') return replace(rm.declaration!, `${q(r.source)} ${edit.arrow.includes('>') ? '->' : '--'} ${q(r.target)} [label=${q(edit.label)}]`);
-    if (block.kind === 'chen') { if (!/^(?:\d+|[NMnm]|\([\dNMnm]+,[\dNMnm]+\))$/.test(edit.label || 'N')) throw new Error('Enter a Chen cardinality such as 1 or N.'); return replace(rm.declaration!, `${r.source} -${edit.label || 'N'}- ${r.target}`); }
-    if (block.kind === 'network' && rm.membership) return replace(rm.declaration!, `${q(r.target)} [address=${q(edit.label)}]`);
+    if (edit.type === 'deleteRelation') {
+      if (rm.membership) {
+        const device = block.elements.find(e => e.id === r.target);
+        if (device && meta(device).declaration?.start === rm.declaration!.start) throw new Error('This membership declares the device and its properties. Move its declaration in source before removing this membership.');
+      }
+      return replace(rm.declaration!, '');
+    }
+    if (rm.macro) {
+      const args = rm.args ?? [], declaration = rm.declaration!;
+      if (!args[1]) throw new Error('Edit this macro relationship in source.');
+      const changes = [args[2] ? { span: args[2], value: q(edit.label) } : { span: { start: args[1].end, end: args[1].end }, value: `, ${q(edit.label)}` }];
+      if (edit.arrow !== rm.macro && architectureRelations[block.kind]?.some(([token]) => token === edit.arrow)) {
+        changes.push({ span: { start: declaration.start, end: declaration.start + rm.macro.length }, value: edit.arrow });
+      }
+      return spliceMany(changes);
+    }
+    if (block.kind === 'dot' || block.kind === 'network' && rm.membership) {
+      const change = setAttribute(block.source, rm.declaration!, block.kind === 'dot' ? 'label' : 'address', edit.label);
+      return replace(change.span, change.value);
+    }
+    if (block.kind === 'chen') {
+      const cardinality = chenCardinality(edit.label);
+      const original = block.source.slice(rm.declaration!.start, rm.declaration!.end);
+      const match = original.match(/^(\w+\s+[-=]+)(\([\dNMnm,]+\)|[\dNMnm]+)([-=]+\s+\w+)$/);
+      if (!match) throw new Error('Edit this form of Chen relationship in source to preserve its notation.');
+      const at = rm.declaration!.start + match[1].length;
+      return replace({ start: at, end: at + match[2].length }, cardinality);
+    }
+    if (block.kind === 'network') {
+      if (edit.label) throw new Error('Peer links have no label.');
+      return source;
+    }
     return replace(rm.declaration!, `${r.source} ${edit.arrow} ${r.target}${edit.label ? ` : ${edit.label}` : ''}`);
   }
   return undefined;
 }
 function endMarkerOffset(block: DiagramBlock) { return sourceLines(block).at(-1)!.start; }
-function graphEnd(block: DiagramBlock) { const end = block.source.lastIndexOf('}', endMarkerOffset(block)); return end >= 0 ? end : endMarkerOffset(block); }
-function networkEnd(block: DiagramBlock) { return /\bnwdiag\s*\{/.test(block.source) ? graphEnd(block) : endMarkerOffset(block); }
+function graphEnd(block: DiagramBlock) { return Number(block.meta?.rootEnd ?? endMarkerOffset(block)); }
+function networkId(id: string): string {
+  if (!/^[\w.-]+$/.test(id)) throw new Error('Give this network device a simple identifier in source before connecting it.');
+  return id;
+}
+function networkEnd(block: DiagramBlock) { return /^\s*nwdiag\s*\{/m.test(maskComments(block.source)) ? graphEnd(block) : endMarkerOffset(block); }
+/** The stock includes form two branches above Container: Component and Deployment. */
+function missingC4Library(command: string, included: string[]): string | undefined {
+  const required = command.startsWith('Component') ? 'Component' : command.startsWith('Deployment') ? 'Deployment'
+    : command.startsWith('Container') ? 'Container' : 'Context';
+  if (included.includes(required)) return;
+  if (required === 'Context' && included.length || required === 'Container' && included.some(name => name !== 'Context')) return;
+  if (required === 'Component' && included.some(name => name === 'Sequence' || name === 'Dynamic')) return;
+  return required;
+}
+function chenCardinality(label: string) {
+  if (!/^(?:\d+|[NMnm]|\((?:\d+|[NMnm]),(?:\d+|[NMnm])\))$/.test(label || 'N')) {
+    throw new Error('Enter a Chen cardinality such as 1, N or (0,N).');
+  }
+  return label || 'N';
+}
 
 const templates: DiagramTemplate[] = [
-  { kind: 'c4', label: 'C4 architecture', description: 'People, software systems, containers and boundaries.', palette: ['person','system','container','component','database','boundary'], source: '@startuml\n!include <C4/C4_Container>\nPerson(reader, "Reader", "Finds publications")\nSystem_Boundary(library, "Digital library") {\n  Container(catalog, "Catalog", "Web application", "Finds available titles")\n  ContainerDb(index, "Search index", "Database", "Stores searchable entries")\n}\nRel(reader, catalog, "Searches")\nRel(catalog, index, "Queries")\n@enduml\n' },
-  { kind: 'archimate', label: 'ArchiMate', description: 'Business, application and technology layers.', palette: ['Business_Actor','Business_Process','Application_Service','Technology_Node','boundary'], source: '@startuml\n!include <archimate/Archimate>\nBusiness_Actor(visitor, "Visitor")\nBusiness_Process(reserve, "Reserve a title")\nApplication_Service(catalog, "Catalog service")\nRel_Assignment(visitor, reserve, "requests")\nRel_Serving(catalog, reserve, "supports")\n@enduml\n' },
-  { kind: 'network', label: 'Network', description: 'Network buses, hosts, addresses and peer links.', palette: ['bus','device','database'], source: '@startnwdiag\nnwdiag {\n  network public {\n    address = "192.0.2.0/24";\n    gateway [address = ".1", description = "Gateway"];\n    portal [address = ".20", description = "Portal"];\n  }\n  network private {\n    portal;\n    storage [address = "10.0.0.8", shape = database];\n  }\n}\n@endnwdiag\n' },
+  { kind: 'c4', label: 'C4 architecture', description: 'People, software systems, containers and boundaries.', palette: Object.keys(c4Declarations), source: '@startuml\n!include <C4/C4_Container>\nPerson(reader, "Reader", "Finds publications")\nSystem_Boundary(library, "Digital library") {\n  Container(catalog, "Catalog", "Web application", "Finds available titles")\n  ContainerDb(index, "Search index", "Database", "Stores searchable entries")\n}\nRel(reader, catalog, "Searches")\nRel(catalog, index, "Queries")\n@enduml\n' },
+  { kind: 'archimate', label: 'ArchiMate', description: 'Business, application and technology layers.', palette: archimateDeclarations, source: '@startuml\n!include <archimate/Archimate>\nBusiness_Actor(visitor, "Visitor")\nBusiness_Process(reserve, "Reserve a title")\nApplication_Service(catalog, "Catalog service")\nRel_Assignment(visitor, reserve, "requests")\nRel_Serving(catalog, reserve, "supports")\n@enduml\n' },
+  { kind: 'network', label: 'Network', description: 'Network buses, hosts, addresses and peer links.', palette: ['bus', 'device', 'database', 'cloud', 'group'], source: '@startnwdiag\nnwdiag {\n  network public {\n    address = "192.0.2.0/24";\n    gateway [address = ".1", description = "Gateway"];\n    portal [address = ".20", description = "Portal"];\n  }\n  network private {\n    portal;\n    storage [address = "10.0.0.8", shape = database];\n  }\n}\n@endnwdiag\n' },
   { kind: 'chen', label: 'Chen ER', description: 'Entities, relationship diamonds and attribute ellipses.', palette: ['entity','relationship','attribute'], source: '@startchen\nentity "Reader" as READER {\n  Number <<key>>\n  Name\n}\nentity "Title" as TITLE {\n  ISBN <<key>>\n}\nrelationship "Borrows" as BORROWS {\n  Date\n}\nREADER -1- BORROWS\nBORROWS -N- TITLE\n@endchen\n' },
-  { kind: 'dot', label: 'DOT graph', description: 'Directed and undirected Graphviz source as editable nodes.', palette: ['box','ellipse','diamond'], source: '@startdot\ndigraph publishing {\n  rankdir=LR;\n  draft [label="Draft", shape=box];\n  review [label="Review", shape=diamond];\n  release [label="Published", shape=ellipse];\n  draft -> review [label="submit"];\n  review -> release [label="approve"];\n}\n@enddot\n' },
+  { kind: 'dot', label: 'DOT graph', description: 'Directed and undirected Graphviz source as editable nodes.', palette: [...dotShapes, 'cluster'], source: '@startdot\ndigraph publishing {\n  rankdir=LR;\n  draft [label="Draft", shape=box];\n  review [label="Review", shape=diamond];\n  release [label="Published", shape=ellipse];\n  draft -> review [label="submit"];\n  review -> release [label="approve"];\n}\n@enddot\n' },
   { kind: 'ditaa', label: 'Ditaa', description: 'ASCII boxes and connectors projected into native shapes.', palette: ['box','document','database'], source: '@startditaa\n+--------------+       +--------------+\n| Draft        |------>| Published    |\n|              |       | {d}          |\n+--------------+       +--------------+\n@endditaa\n' },
   { kind: 'board', label: 'Board', description: 'Columns and cards from the board outline.', palette: ['column','card'], source: '@startboard\nIdeas\n+ Catalog search\n+ Reader profiles\nBuilding\n+ Borrowing flow\nReady\n+ Library directory\n@endboard\n' },
   { kind: 'git', label: 'Git history', description: 'Commit nodes, branch lanes and history links.', palette: ['commit'], source: '@startgit\n* a12b345 (HEAD -> main) Add catalog search\n* b23c456 Build library model\n* c34d567 Start project\n@endgit\n' },

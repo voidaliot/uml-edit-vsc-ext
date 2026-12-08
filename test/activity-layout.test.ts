@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { applyDiagramEdit } from '../src/core/edits';
 import { parseDocument } from '../src/core/parser';
 import { layoutDiagram } from '../src/core/layout';
 import type { DiagramElement } from '../src/shared/protocol';
@@ -31,7 +32,7 @@ describe('compact structured activity layout', () => {
     expect(center(decision) - center(left)).toBe(center(right) - center(decision));
     expect(points[left.id].y).toBe(points[right.id].y);
     expect(rect(decision).width).toBeGreaterThanOrEqual(140);
-    expect(rect(decision).height).toBe(36);
+    expect(rect(decision).height).toBe(48);
     expect(rect(named('Start'))).toMatchObject({ width: 18, height: 18 });
     expect(rect(named('End'))).toMatchObject({ width: 22, height: 22 });
     expect(rect(merge)).toMatchObject({ width: 20, height: 20 });
@@ -174,4 +175,32 @@ describe('compact structured activity layout', () => {
     expect(block.relations.map(edge => [edge.source, edge.target])).toEqual(topology);
     expect(block.elements.every(node => node.meta?.activityLayout)).toBe(true);
   });
+});
+
+describe('creating a swimlane', () => {
+  it('declares an unnamed first lane before existing flow and restores it after the new action', () => {
+    const source = "@startuml\r\ntitle Delivery\r\n' keep\r\nstart\r\n:Review;\r\nstop\r\n@enduml";
+    const changed = applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: 'swimlane', name: 'Dispatch' });
+    expect(changed).toBe(source.replace('start\r', '| |\r\nstart\r').replace('stop\r', '|Dispatch|\r\n  :Action;\r\n| |\r\nstop\r'));
+    const block = parseDocument(changed).diagrams[0];
+    expect(block.graphical).toBe(true);
+    expect(block.elements.find(e => e.kind === 'end')?.meta?.lane).toBe(' ');
+    expect(block.elements.find(e => e.name === 'Action')?.meta?.lane).toBe('Dispatch');
+  });
+
+  it('restores the active lane, including a switch back to a previously declared lane', () => {
+    const source = '@startuml\n|#blue|Front|\nstart\n:Enter;\n|Desk|\n:Log;\n|Front|\nstop\n@enduml';
+    const changed = applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: 'swimlane', name: 'Review' });
+    expect(changed).toBe(source.replace('stop\n', '|Review|\n  :Action;\n|Front|\nstop\n'));
+  });
+});
+
+it('adds palette start and stop markers inside the chosen nested partition', () => {
+  const source = '@startuml\r\npartition Delivery {\r\n  partition Shipping {\r\n    :Pack;\r\n  }\r\n}\r\n:Report;\r\n@enduml\r\n';
+  const owner = parseDocument(source).diagrams[0].elements.find(item => item.name === 'Shipping')!;
+  const withStart = applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: 'start', name: 'start', parentId: owner.id });
+  const withStop = applyDiagramEdit(withStart, 'diagram-1', { type: 'addElement', kind: 'stop', name: 'stop', parentId: owner.id });
+  expect(withStop).toBe(source.replace('    :Pack;', '    start\r\n    :Pack;\r\n    stop'));
+  const result = parseDocument(withStop).diagrams[0];
+  expect(result.elements.filter(item => ['start', 'end'].includes(item.kind)).map(item => item.parentId)).toEqual([owner.id, owner.id]);
 });

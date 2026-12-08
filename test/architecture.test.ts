@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { architectureFamily } from '../src/core/families/architecture';
 import { parseDocument } from '../src/core/parser';
+import { endpoint } from '../src/core/authoring';
 import { applyDiagramEdit } from '../src/core/edits';
 import type { DiagramBlock, DiagramEdit, DiagramKind } from '../src/shared/protocol';
 
@@ -116,4 +117,161 @@ describe('native architecture families', () => {
   it('assigns compound Chen attributes and network groups finite native positions', () => {
     for (const [source,kind] of [['@startchen\nentity A {\nName {\nFirst\nLast\n}\n}\n@endchen','chen'], ['@startnwdiag\nnwdiag {\nnetwork lan {\ngroup team {\na;\nb;\n}\n}\n}\n@endnwdiag','network']] as const) { const block = parse(source,kind); for (const e of block.elements) expect(architectureFamily.layout!(block)![e.id]).toMatchObject({x:expect.any(Number),y:expect.any(Number)}); }
   });
+});
+
+describe('graphical relationship source edits', () => {
+  it('takes DOT direction from its header and preserves ports, comments and other edge attributes', () => {
+    const source = '@startdot\nstrict graph G { a:p:n -- b:s [weight=3, /* kept */ label="first", tooltip="digraph"]; } // }\n@enddot';
+    const edge = parse(source, 'dot').relations[0];
+    expect([edge.source, edge.target]).toEqual(['a', 'b']);
+    const changed = edit(source, 'dot', { type: 'editRelation', relationId: edge.id, arrow: '--', label: 'updated' });
+    expect(changed).toBe(source.replace('"first"', '"updated"'));
+    const added = edit(source, 'dot', { type: 'addRelation', source: 'a', target: 'b', arrow: '--', label: 'second' });
+    expect(added).toContain('"a" -- "b" [label="second"];\n} // }');
+  });
+
+  it('adds a label beside other attributes and leaves quoted node IDs intact', () => {
+    const source = '@startdot\ndigraph { "x->y" -> "z[0]" [weight=2]; }\n@enddot';
+    const edge = parse(source, 'dot').relations[0];
+    expect([edge.source, edge.target]).toEqual(['x->y', 'z[0]']);
+    expect(edit(source, 'dot', { type: 'editRelation', relationId: edge.id, arrow: '-->', label: 'new' })).toBe(source.replace('weight=2', 'weight=2, label="new"'));
+    expect(edit('@startdot\n@enddot', 'dot', { type: 'addElement', kind: 'box', name: 'Start' })).toContain('digraph {');
+  });
+
+  it('edits only a membership address and rejects operations with no network meaning', () => {
+    const source = '@startnwdiag\nnwdiag { network core { a [address=".1", shape=database, description="Store"]; b; } network guest { } }\n@endnwdiag';
+    const block = parse(source, 'network');
+    const edge = block.relations.find(r => r.target === 'a')!;
+    expect(edit(source, 'network', { type: 'editRelation', relationId: edge.id, label: '.8', arrow: '--' })).toBe(source.replace('".1"', '".8"'));
+    const connect = (a: string, b: string, label = '') => edit(source, 'network', { type: 'addRelation', source: a, target: b, label, arrow: '--' });
+    expect(() => connect(edge.source, 'a')).toThrow(/already belongs/);
+    expect(() => connect(edge.source, 'network:guest')).toThrow(/device/);
+    expect(() => connect('a', 'b', 'discarded')).toThrow(/no label/);
+    expect(connect('a', 'b')).toContain('a -- b;');
+    expect(connect('network:guest', 'a', '.7')).toContain('a [address=".7"];');
+    const newBus = edit(source, 'network', { type: 'addElement', kind: 'bus', name: 'Guest office' });
+    expect(newBus).toContain('network Guest_office {');
+    expect(parse(newBus, 'network').elements.find(e => e.name === 'Guest office')?.id).toBe('network:Guest_office');
+    const renamed = edit(source, 'network', { type: 'rename', elementId: 'network:core', name: 'Main office' });
+    expect(renamed).toContain('network core {');
+    expect(parse(renamed, 'network').elements.find(e => e.name === 'Main office')?.id).toBe('network:core');
+  });
+
+  it('keeps Chen participation marks, uses stable attribute aliases, and rejects invalid endpoints', () => {
+    const source = '@startchen\nentity A { }\nrelationship R { }\nA =N= R\n@endchen';
+    const edge = parse(source, 'chen').relations[0];
+    expect(edit(source, 'chen', { type: 'editRelation', relationId: edge.id, label: '(0,N)', arrow: '--' })).toBe(source.replace('=N=', '=(0,N)='));
+    expect(() => edit(source, 'chen', { type: 'addRelation', source: 'A', target: 'A', arrow: '--', label: 'N' })).toThrow(/entity to a relationship/);
+    const add = (text: string) => edit(text, 'chen', { type: 'addElement', kind: 'attribute', name: 'Code', parentId: 'A' });
+    const block = parse(add(add(source)), 'chen');
+    expect(block.elements.filter(e => e.kind === 'chen-attribute').map(e => e.id)).toEqual(['A.attribute_1', 'A.attribute_2']);
+  });
+});
+
+describe('architecture shape libraries', () => {
+  for (const family of ['c4', 'archimate', 'dot', 'network'] as const) {
+    it(`round-trips every ${family} palette shape with a distinct identity`, () => {
+      const template = architectureFamily.templates.find(t => t.kind === family)!;
+      const original = parseDocument(template.source).diagrams[0];
+      for (const kind of template.palette) {
+        const changed = applyDiagramEdit(template.source, original.id, { type: 'addElement', kind, name: 'Review shape' });
+        const block = parseDocument(changed).diagrams[0];
+        expect(block.graphical, kind + ': ' + block.warnings.join(', ')).toBe(true);
+        expect(block.elements.length, kind).toBe(original.elements.length + 1);
+        expect(block.elements.find(e => e.name === 'Review shape'), kind).toBeDefined();
+      }
+    });
+  }
+
+  it('adds a stock C4 include when a new macro belongs to a different library', () => {
+    const source = '@startuml\r\n!include <C4/C4_Context>\r\nPerson(reader, "Reader")\r\n@enduml';
+    const changed = applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: 'ComponentDb_Ext', name: 'Catalog' });
+    expect(changed).toContain('!include <C4/C4_Component>\r\n');
+    expect(changed).toContain('ComponentDb_Ext(ComponentDb_Ext_1, "Catalog")');
+    const again = applyDiagramEdit(changed, 'diagram-1', { type: 'addElement', kind: 'ComponentQueue', name: 'Inbox' });
+    expect(again.match(/!include <C4\/C4_Component>/g)).toHaveLength(1);
+  });
+
+  it('preserves macro arguments, comments and spacing while explicitly switching relationship type', () => {
+    const source = '@startuml\n!include <C4/C4_Container>\nPerson(a,"One")\nPerson(b,"Two")\nRel ( a , b , "before", "HTTP", $tags="api" ) \' keep\n@enduml';
+    const id = parseDocument(source).diagrams[0].relations[0].id;
+    const changed = applyDiagramEdit(source, 'diagram-1', { type: 'editRelation', relationId: id, arrow: 'BiRel', label: 'after' });
+    expect(changed).toBe(source.replace('Rel (', 'BiRel (').replace('"before"', '"after"'));
+    expect(parseDocument(changed).diagrams[0].relations[0]).toMatchObject({ arrow: '<-->', meta: { macro: 'BiRel' } });
+  });
+
+  it('creates and reads a native ArchiMate relationship with the chosen semantics', () => {
+    const source = '@startuml\n!include <archimate/Archimate>\nBusiness_Process(a, "Approve")\nBusiness_Object(b, "Decision")\n@enduml';
+    const changed = applyDiagramEdit(source, 'diagram-1', { type: 'addRelation', source: 'a', target: 'b', arrow: 'Rel_Access_w', label: 'Records' });
+    expect(changed).toContain('Rel_Access_w(a, b, "Records")');
+    expect(parseDocument(changed).diagrams[0].relations[0]).toMatchObject({ arrow: '..>', meta: { macro: 'Rel_Access_w' } });
+  });
+  it('connects aliased C4 and ArchiMate groups directly and as a single new connected declaration', () => {
+    for (const [kind, tool, macro, arrow] of [
+      ['c4', 'boundary', 'System_Boundary', 'Rel'],
+      ['c4', 'Deployment_Node', 'Deployment_Node', 'BiRel'],
+      ['archimate', 'Other_Grouping', 'Other_Grouping', 'Rel_Association'],
+      ['archimate', 'Group', 'Group', 'Rel_Association'],
+    ] as const) {
+      const source = architectureFamily.templates.find(t => t.kind === kind)!.source;
+      const from = kind === 'c4' ? 'reader' : 'visitor';
+      const next = applyDiagramEdit(source, 'diagram-1', { type: 'addConnectedElement', source: from, kind: tool, name: 'Scope', arrow, label: 'Accesses' });
+      const diagram = parseDocument(next).diagrams[0];
+      const scope = diagram.elements.find(e => e.name === 'Scope')!;
+      expect(scope.meta).toMatchObject({ macro, container: true });
+      expect(endpoint(diagram, scope)).toBe(true);
+      expect(diagram.relations.at(-1)).toMatchObject({ source: from, target: scope.id, meta: { macro: arrow } });
+    }
+  });
+
+  it('retains nested group ownership and opens a bare boundary while preserving its comment and CRLF', () => {
+    const source = '@startuml\r\n!include <archimate/Archimate>\r\nOther_Grouping(scope, "Scope") \' keep this comment\r\n@enduml';
+    const next = applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: 'Business_Actor', name: 'Auditor', parentId: 'scope' });
+    expect(next).toContain('Other_Grouping(scope, "Scope") { \' keep this comment\r\n  Business_Actor(');
+    expect(parseDocument(next).diagrams[0].elements.find(item => item.name === 'Auditor')?.parentId).toBe('scope');
+  });
+
+  it('requires an identifier before connecting or renaming an unaliased boundary whose name has spaces', () => {
+    const source = '@startuml\n!include <archimate/Archimate>\npackage "With spaces" {\nBusiness_Actor(a, "Actor")\n}\n@enduml';
+    const diagram = parseDocument(source).diagrams[0];
+    expect(endpoint(diagram, diagram.elements[0])).toBe(false);
+    expect(() => edit(source, 'archimate', { type: 'addRelation', source: 'a', target: 'With spaces', arrow: 'Rel_Association', label: '' })).toThrow(/alias/);
+    expect(() => edit(source, 'archimate', { type: 'rename', elementId: 'With spaces', name: 'Area' })).toThrow(/alias/);
+  });
+
+  it('keeps dotted direct IDs distinct from prefix matches through connection and rename', () => {
+    for (const [kind, library, declaration, arrow] of [
+      ['c4', '<C4/C4_Context>', 'rectangle "Payments" as area.api <<system>> #LightBlue', 'Rel'],
+      ['archimate', '<archimate/Archimate>', 'archimate #Application "Payments" <<application-service>> as area.api', 'Rel_Association'],
+    ] as const) {
+      const person = kind === 'c4' ? 'Person' : 'Business_Actor';
+      const source = `@startuml\r\n!include ${library}\r\n${person}(area, "Area")\r\n${declaration} ' trailing\r\n@enduml`;
+      const diagram = parseDocument(source).diagrams[0];
+      expect(diagram.graphical).toBe(true);
+      expect(diagram.elements.map(e => e.id)).toEqual(['area', 'area.api']);
+      const connected = applyDiagramEdit(source, 'diagram-1', { type: 'addRelation', source: 'area', target: 'area.api', arrow, label: 'uses' });
+      expect(connected).toContain(`${arrow}(area, area.api, "uses")`);
+      const renamed = applyDiagramEdit(connected, 'diagram-1', { type: 'rename', elementId: 'area.api', name: 'Billing' });
+      expect(renamed).toBe(connected.replace('"Payments"', '"Billing"'));
+      expect(parseDocument(renamed).diagrams[0].relations[0]).toMatchObject({ source: 'area', target: 'area.api' });
+    }
+  });
+
+  it('uses the label span with reversed direct names and reads dotted direct edge endpoints', () => {
+    const source = '@startuml\n!include <archimate/Archimate>\nrectangle area.root as "Root" <<group>>\narchimate "Area" <<application-service>> as area.api\narea.root --> area.api : uses\n@enduml';
+    const block = parse(source, 'archimate');
+    expect(block.relations[0]).toMatchObject({ source: 'area.root', target: 'area.api' });
+    expect(edit(source, 'archimate', { type: 'rename', elementId: 'area.root', name: 'Billing' })).toBe(source.replace('"Root"', '"Billing"'));
+  });
+
+  it('leaves unsupported direct aliases in source without resolving them to a different element', () => {
+    for (const type of ['rectangle', 'archimate']) for (const alias of ['area-v2', 'area..api', 'area$api', 'area::api']) {
+      const source = `@startuml\n!include <archimate/Archimate>\nBusiness_Actor(area, "Area")\n${type} "Payments" as ${alias}\n@enduml`;
+      const block = parseDocument(source).diagrams[0];
+      expect(block.graphical).toBe(false);
+      expect(block.elements.map(e => e.id)).toEqual(['area']);
+      expect(block.warnings.join(' ')).toContain('alias');
+    }
+  });
+
 });

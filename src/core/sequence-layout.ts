@@ -5,6 +5,22 @@ function textWidth(text: string, min = 0, max = 240): number {
   return Math.max(min, Math.min(max, Math.max(0, ...plain.split('\n').map(line => line.length)) * 6 + 22));
 }
 
+/** A reference spans the lifelines it names, including columns placed by hand. */
+export function positionSequenceReferences(block: DiagramBlock, positions: Record<string, Point>): void {
+  const refs = block.elements.filter(item => item.kind === 'sequence-reference');
+  if (!refs.length) return;
+  const centers = new Map(block.elements.filter(item => positions[item.id] && !item.kind.startsWith('sequence-')).map(item =>
+    [item.id, positions[item.id].x + Number(item.meta?.width ?? 60) / 2]));
+  for (const frame of refs) {
+    const xs = (frame.meta!.participants as string[]).map(id => centers.get(id)).filter((x): x is number => x !== undefined);
+    if (!xs.length || !positions[frame.id]) continue;
+    const left = Math.min(...xs), right = Math.max(...xs);
+    const width = Math.max(textWidth(frame.name, 120, Infinity), right - left + 60);
+    positions[frame.id] = { x: (left + right - width) / 2, y: positions[frame.id].y };
+    frame.meta!.width = width;
+  }
+}
+
 /** Compact participant columns, with enough space for message labels, notes and self calls. */
 export function layoutSequence(block: DiagramBlock): Record<string, Point> {
   const points: Record<string, Point> = Object.create(null);
@@ -27,7 +43,7 @@ export function layoutSequence(block: DiagramBlock): Record<string, Point> {
     else if (source < participants.length - 1) constrain(source, source + 1, 85 + labelWidth / 2);
     else selfExtent = Math.max(selfExtent, 85 + labelWidth / 2);
   }
-  const notes = block.elements.filter(element => element.kind === 'sequence-note');
+  const notes = block.elements.filter(element => element.kind === 'sequence-note' || element.kind === 'sequence-reference');
   const targets = (note: DiagramElement) => {
     const ids = note.meta?.participants as string[] | undefined;
     const found = (ids ?? []).map(id => index.get(id)).filter((value): value is number => value !== undefined);
@@ -68,7 +84,7 @@ export function layoutSequence(block: DiagramBlock): Record<string, Point> {
     element.meta = { ...element.meta, width: widths[position], sequencePorts: ports };
   });
   for (const note of notes) points[note.id].x += shift;
-  for (const element of block.elements.filter(item => item.kind.startsWith('sequence-') && item.kind !== 'sequence-note')) {
+  for (const element of block.elements.filter(item => item.kind.startsWith('sequence-') && !points[item.id])) {
     const row = Number(element.meta?.row ?? 0), y = 137 + row * 52;
     if (element.kind === 'sequence-destroy') {
       const target = index.get(String(element.meta?.attachTo));
@@ -84,7 +100,7 @@ export function layoutSequence(block: DiagramBlock): Record<string, Point> {
     return (activations ?? []).map(bar => 78 + bar.start * 52 + Math.max(22, (bar.end - bar.start) * 52));
   }));
   // Frames and notes in the last rows end above the participant footers, not on them.
-  const decorationBottom = Math.max(0, ...block.elements.filter(element => ['sequence-note', 'sequence-fragment'].includes(element.kind) && points[element.id]).map(element => points[element.id].y + Number(element.meta?.height ?? 0) - 70 + 76));
+  const decorationBottom = Math.max(0, ...block.elements.filter(element => ['sequence-note', 'sequence-reference', 'sequence-fragment'].includes(element.kind) && points[element.id]).map(element => points[element.id].y + Number(element.meta?.height ?? 0) - 70 + 76));
   block.meta = { ...block.meta, sequenceHeight: Math.max(160, 100 + Number(block.meta?.sequenceRows ?? block.relations.length) * 52, activationBottom + 46, decorationBottom), sequenceWidth: sceneWidth };
   return points;
 }

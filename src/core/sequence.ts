@@ -1,5 +1,5 @@
 import type { DiagramBlock, DiagramElement } from '../shared/protocol';
-import { parseDeclaration, parseRelation, reference } from './syntax';
+import { parseDeclaration, parseRelation, reference, unquote } from './syntax';
 
 /** Content identities survive row insertion and reordering, like hierarchy nodes. */
 export function sequenceItemId(kind: string, text: string, occurrence: number): string {
@@ -51,6 +51,26 @@ export function moveSequenceEvent(source: string, block: DiagramBlock, eventId: 
   return lines.join(eol);
 }
 
+// Quoted participant names may contain commas and colons. The first capture keeps the
+// complete owner list intact when editing the label.
+const refParticipant = String.raw`(?:"(?:[^"\\]|\\.)*"|[\p{L}\p{N}_.$]+(?:::[\p{L}\p{N}_.$]+)*)`;
+const refHeader = new RegExp(`^(\\s*ref\\s+over\\s+)(${refParticipant}(?:\\s*,\\s*${refParticipant})*)(\\s*)(?::\\s*(.*))?$`, 'iu');
+
+export function parseSequenceReference(line: string) {
+  const matched = refHeader.exec(line);
+  if (!matched) return;
+  const participants = [...matched[2].matchAll(new RegExp(refParticipant, 'gu'))].map(match => unquote(match[0]));
+  const prefix = matched[1] + matched[2] + matched[3];
+  return { participants, label: matched[4], prefix,
+    keepParticipants(ids: string[]) {
+      return matched[1] + ids.map(reference).join(', ') + matched[3];
+    },
+    renameParticipant(from: string, to: string) {
+      return matched[1] + matched[2].replace(new RegExp(refParticipant, 'gu'), token => unquote(token) === from ? reference(to) : token) + matched[3];
+    },
+  };
+}
+
 export function sequenceAnnotations(block: DiagramBlock, lines: string[]) {
   const ignored = new Set<number>(), rows = new Map<number, number>();
   const decorations: DiagramElement[] = [];
@@ -73,7 +93,27 @@ export function sequenceAnnotations(block: DiagramBlock, lines: string[]) {
     const text = lines[line].trim();
     const relation = parseRelation(lines[line]);
     if (relation) { rows.set(line, row); if (/\+\+(?:\s|:|$)/.test(text)) activation(relation.target, true, line); if (/\s--(?:\s|:|$)/.test(text)) activation(relation.source, false, line); row++; continue; }
-    const frame = text.match(/^(alt|opt|loop|par|break|critical|group|ref)\b\s*(.*)$/i);
+    const ref = parseSequenceReference(text);
+    if (ref) {
+      const begin = line;
+      ignored.add(line);
+      let label = ref.label;
+      if (label === undefined) {
+        const body = [];
+        while (++line < block.endLine && !/^\s*end\s+ref\s*$/i.test(lines[line])) {
+          body.push(lines[line].trim()); ignored.add(line);
+        }
+        if (line >= block.endLine) {
+          block.graphical = false; block.warnings.push(`Line ${begin + 1}: Unclosed reference; add end ref.`); break;
+        }
+        ignored.add(line); label = body.join('\n');
+      }
+      const refLines = Math.max(1, Math.ceil(label.split('\n').length / 2));
+      const item = add('sequence-reference', label, begin, { frameType: 'ref', positionLocked: true, participants: ref.participants, multiline: ref.label === undefined });
+      item.endLine = line; row += refLines;
+      continue;
+    }
+    const frame = text.match(/^(alt|opt|loop|par|break|critical|group)\b\s*(.*)$/i);
     if (frame) { const item = add('sequence-fragment', frame[2] || frame[1], line, { frameType: frame[1], container: true }); frames.push(item); ignored.add(line); row++; continue; }
     const branch = text.match(/^else\b\s*(.*)$/i);
     if (branch && frames.length) { add('sequence-divider', branch[1] || 'else', line, { fragment: frames.at(-1)!.id }); ignored.add(line); row++; continue; }

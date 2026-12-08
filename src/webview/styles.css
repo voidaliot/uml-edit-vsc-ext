@@ -303,6 +303,7 @@ option { background: var(--panel); color: var(--text); }
 .kind-sdl-procedure { border-left: 5px double var(--diagram-line); border-right: 5px double var(--diagram-line); }
 .kind-sdl-task, .kind-sdl-object { border-radius: 0; }
 .kind-swimlane { border-color: var(--border); border-top-width: 2px; }
+.kind-sequence-reference { border: 1.5px solid var(--diagram-line); background: var(--node-bg); }
 .kind-sequence-fragment { border: 1.5px solid var(--diagram-line); background: transparent; }
 .kind-sequence-fragment > .node-title { width: fit-content; max-width: 75%; border-right: 1px solid var(--diagram-line); border-bottom: 1px solid var(--diagram-line); min-height: 29px; font-size: 10px; padding: 4px 10px; background: var(--node-bg); }
 .kind-sequence-divider { border: 0; background: transparent; box-shadow: none; }
