@@ -77,7 +77,8 @@ export function App() {
   const [gallerySearch, setGallerySearch] = useState('');
   const [menu, setMenu] = useState<ContextMenu>();
   const [elementDraft, setElementDraft] = useState<ElementDraft>();
-  const [linking, setLinking] = useState(false);
+  const [linking, setLinking] = useState<string>();
+  const dialogTrigger = useRef<HTMLElement | null>(null);
   const [relationDraft, setRelationDraft] = useState<RelationDraft>();
   const [quickAdd, setQuickAdd] = useState<QuickAdd>();
   /** Hand-placed relationship bends per diagram, as the layout last read or as this panel just shaped them. */
@@ -129,9 +130,11 @@ export function App() {
   const parsed = useMemo(() => parseDocument(documentState?.source ?? '', { kinds }), [documentState?.source, kinds]);
   const chooseKind = useCallback((diagramId: string, kind: DiagramKind) => setKinds(previous => { const next = { ...previous, [diagramId]: kind }; saveViewState({ kinds: next }); return next; }), []);
   const diagram = parsed.diagrams.find(block => block.id === activeId) ?? parsed.diagrams[0];
+  const elementIndex = useMemo(() => new Map(diagram?.elements.map(item => [item.id, item])), [diagram]);
   const native = Boolean(diagram?.graphical);
   const derivedRelations = Boolean(diagram && !supportsLinks(diagram));
   const hand = tool === 'hand' || spaceHeld;
+  const shownNodes = useMemo(() => hand ? nodes.map(node => ({ ...node, connectable: false, draggable: false, selectable: false })) : nodes, [nodes, hand]);
   const palette = diagram?.meta?.legacy ? ['activity', 'decision', 'fork', 'join', 'note'] : diagram ? [...getTemplate(diagram.kind)?.palette ?? [], ...(diagram.kind === 'state' ? ['initial', 'final'] : [])] : [];
   // An empty UML block does not say what it is going to be; ask instead of assuming a class diagram.
   const undecided = Boolean(diagram && native && diagram.meta?.openKind && !diagram.elements.length && !kinds[diagram.id]);
@@ -356,18 +359,18 @@ export function App() {
     setNodes(previous => {
       const existing = new Map(previous.map(node => [node.id, node]));
       return diagram.elements.map(element => {
-      const old = existing.get(element.id);
-      return {
-        id: element.id, ariaLabel: `${element.name || element.kind}, ${element.kind}`, type: 'uml', position: display[element.id], selected: reveal.current ? element.id === reveal.current : old?.selected,
-        zIndex: element.meta?.container ? 0 : 1, draggable: element.meta?.editable !== false && element.meta?.fixedPosition !== true && element.meta?.positionLocked !== true, connectable: endpoint(diagram, element),
-        selectable: element.kind !== 'timing-messages', style: element.kind === 'timing-messages' ? { pointerEvents: 'none' } : undefined,
-        data: { element, diagramId: diagram.id, version: documentState.version, editRequest: old?.type === 'uml' ? old.data.editRequest : undefined,
-          sequenceHeight: diagram.kind === 'sequence' && !element.kind.startsWith('sequence-') ? Number(diagram.meta?.sequenceHeight ?? 150 + Number(diagram.meta?.sequenceRows ?? diagram.relations.length) * 52) : undefined,
-          onResizeDivider: resizeDivider,
-          onRename: (id: string, name: string, version: number, diagramId: string) => commit({ type: 'rename', elementId: id, name }, version, diagramId),
-          onMembers: (id: string, members: string[], version: number, diagramId: string) => commit({ type: 'members', elementId: id, members }, version, diagramId)
-        }
-      } satisfies UmlNode;
+        const old = existing.get(element.id);
+        return {
+          id: element.id, ariaLabel: `${element.name || element.kind}, ${element.kind}`, type: 'uml', position: display[element.id], selected: reveal.current ? element.id === reveal.current : old?.selected,
+          zIndex: element.meta?.container ? 0 : 1, draggable: element.meta?.editable !== false && element.meta?.fixedPosition !== true && element.meta?.positionLocked !== true, connectable: endpoint(diagram, element),
+          selectable: element.kind !== 'timing-messages', style: element.kind === 'timing-messages' ? { pointerEvents: 'none' } : undefined,
+          data: { element, diagramId: diagram.id, version: documentState.version, editRequest: old?.type === 'uml' ? old.data.editRequest : undefined,
+            sequenceHeight: diagram.kind === 'sequence' && !element.kind.startsWith('sequence-') ? Number(diagram.meta?.sequenceHeight ?? 150 + Number(diagram.meta?.sequenceRows ?? diagram.relations.length) * 52) : undefined,
+            onResizeDivider: resizeDivider,
+            onRename: (id: string, name: string, version: number, diagramId: string) => commit({ type: 'rename', elementId: id, name }, version, diagramId),
+            onMembers: (id: string, members: string[], version: number, diagramId: string) => commit({ type: 'members', elementId: id, members }, version, diagramId)
+          }
+        } satisfies UmlNode;
       });
     });
     // Links between the same two elements would stack their labels at one midpoint.
@@ -632,6 +635,13 @@ export function App() {
     setElementDraft({ kind, name: '', parentId, point, version: documentState.version, diagramId: diagram.id });
   };
 
+  const closeToolDialog = () => {
+    setElementDraft(undefined); setRelationDraft(undefined);
+    const trigger = dialogTrigger.current;
+    dialogTrigger.current = null;
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+  };
+
   const addElement = async () => {
     if (!elementDraft || !diagram || !elementDraft.name.trim()) return;
     if (pendingEdit.current) { setError('Another edit is still applying. Try again when it finishes.'); return; }
@@ -639,13 +649,13 @@ export function App() {
     const target = parsed.diagrams.find(block => block.id === elementDraft.diagramId) ?? diagram;
     pendingPlacement.current = { diagramId: target.id, before: target, point: elementDraft.point };
     const applied = await commit({ type: 'addElement', kind: elementDraft.kind, name: elementDraft.name.trim(), parentId: elementDraft.parentId, position: elementDraft.point }, elementDraft.version, elementDraft.diagramId);
-    if (applied) setElementDraft(undefined);
+    if (applied) closeToolDialog();
     else pendingPlacement.current = undefined;
   };
 
   const connect = (connection: Connection) => {
     if (!diagram || !documentState || !connection.source || !connection.target) return;
-    const problem = linkProblem(diagram, diagram.elements.find(item => item.id === connection.source), diagram.elements.find(item => item.id === connection.target));
+    const problem = linkProblem(diagram, elementIndex.get(connection.source), elementIndex.get(connection.target));
     if (problem) { setError(problem); return; }
     setError('');
     const match = connection.sourceHandle?.match(/^sequence-(\d+)$/);
@@ -669,10 +679,15 @@ export function App() {
   const chooseEnd = (side: 'source' | 'target', id: string) => {
     if (!relationDraft || !diagram) return;
     const draft = { ...relationDraft, [side]: id };
+    if (side === 'source' && linkProblem(diagram, elementIndex.get(id), elementIndex.get(draft.target))) {
+      draft.target = availableEnds.find(item => !linkProblem(diagram, elementIndex.get(id), item))?.id ?? draft.target;
+    }
     const options = relationTools(diagram, draft.source, draft.target);
     if (!options.some(([arrow]) => arrow === draft.arrow)) draft.arrow = options[0][0];
     setRelationDraft(draft);
   };
+  const draftProblem = diagram && relationDraft && !relationDraft.relationId
+    ? linkProblem(diagram, elementIndex.get(relationDraft.source), elementIndex.get(relationDraft.target)) : undefined;
   const saveRelation = async () => {
     if (!relationDraft) return;
     if (diagram && !relationDraft.relationId) {
@@ -680,7 +695,7 @@ export function App() {
       if (problem) { setError(problem); return; }
     }
     const applied = await commit(relationDraft.relationId ? { type: 'editRelation', relationId: relationDraft.relationId, label: relationDraft.label, arrow: relationDraft.arrow } : { type: 'addRelation', source: relationDraft.source, target: relationDraft.target, arrow: relationDraft.arrow, label: relationDraft.label, sequenceRow: relationDraft.sequenceRow }, relationDraft.version, relationDraft.diagramId);
-    if (applied) setRelationDraft(undefined);
+    if (applied) closeToolDialog();
   };
 
   /**
@@ -689,6 +704,11 @@ export function App() {
    */
   const connectEnd = (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
     if (!diagram || !documentState || !native || hand || !state.fromNode) return;
+    if (!state.isValid && state.toHandle && !reconnecting.current) {
+      const problem = linkProblem(diagram, elementIndex.get(state.fromNode.id), elementIndex.get(state.toHandle.nodeId));
+      if (problem) setError(problem);
+      return;
+    }
     const drop = connectionDrop(event, state), moving = reconnecting.current;
     if (!drop) return;
     if (drop.nodeId !== undefined && flow.getNode(drop.nodeId)?.connectable === false) {
@@ -977,12 +997,15 @@ export function App() {
           <div className="library-heading"><Shapes size={16} /><h2>Shape library</h2></div>
           {native && diagram?.meta?.openKind === true && <label className="kind-select">Diagram type<select aria-label="Diagram type" value={undecided ? '' : diagram.kind} onChange={event => chooseKind(diagram.id, event.target.value as DiagramKind)}>{undecided && <option value="">Choose…</option>}{umlFamilies.map(kind => <option key={kind} value={kind}>{getTemplate(kind)?.label ?? kind}</option>)}</select></label>}
           {native && diagram && !undecided && <ShapePalette key={diagram.id + diagram.kind} version={documentState?.version} diagram={diagram} kinds={palette} onError={setError} onPlace={(kind, screen, owner) => {
+            dialogTrigger.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
             const selected = acting.length === 1 ? diagram.elements.find(item => item.id === acting[0]) : undefined;
-            const parentId = screen ? owner : placementOwner(diagram, kind, selected).parentId;
+            const placement = placementOwner(diagram, kind, selected);
+            if (!screen && !selected && placement.problem) { setError(placement.problem); return; }
+            const parentId = screen ? owner : placement.parentId;
             if (screen) { lastScene.current = diagram.id; relayoutFit.current = undefined; }
             beginElement(kind, screen ? flow.screenToFlowPosition(screen) : undefined, parentId);
           }} />}
-          {native && !undecided && !derivedRelations && <button className="create-link" onClick={newRelation} disabled={!availableEnds.length}><Cable size={16} /> Connect elements</button>}
+          {native && !undecided && !derivedRelations && <button className="create-link" onClick={event => { dialogTrigger.current = event.currentTarget; newRelation(); }} disabled={!availableEnds.length}><Cable size={16} /> Connect elements</button>}
         </section>
         <h2 className="outline-heading">Outline</h2>
         {native && Boolean(diagram?.elements.length) && <input ref={filterInput} className="outline-filter" type="search" aria-label="Find element" placeholder={`Find element (${keyLabel('Mod+F')})`} value={outlineFilter} onChange={event => setOutlineFilter(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setOutlineFilter(''); } if (event.key === 'Enter' && diagram) { const first = filterOutline(diagram.elements, outlineFilter)[0]; if (first) selectElement(first); } }} />}
@@ -992,8 +1015,12 @@ export function App() {
         </div>
 
       </aside>}
-      <main ref={canvas} className={`canvas-shell ${linking ? 'drawing-link' : ''} ${hand ? 'hand-tool' : 'select-tool'}`} aria-label="Diagram canvas" onPointerDownCapture={() => { relayoutFit.current = undefined; if (diagram) lastScene.current = diagram.id; }}>
-        <ReactFlow<FlowNode, UmlEdge> nodes={native ? nodes : []} edges={native ? linkedEdges : []} nodeTypes={nodeTypes} edgeTypes={edgeTypes} proOptions={{ hideAttribution: true }}
+      <main ref={canvas} className={`canvas-shell ${linking ? 'drawing-link' : ''} ${hand ? 'hand-tool' : 'select-tool'}`} aria-label="Diagram canvas" onPointerOverCapture={event => {
+        if (!linking || !diagram) return;
+        const hovered = (event.target as Element).closest<HTMLElement>('.react-flow__node');
+        if (hovered) hovered.dataset.legalTarget = String(!linkProblem(diagram, elementIndex.get(linking), elementIndex.get(hovered.dataset.id ?? '')));
+      }} onPointerDownCapture={() => { relayoutFit.current = undefined; if (diagram) lastScene.current = diagram.id; }}>
+        <ReactFlow<FlowNode, UmlEdge> nodes={native ? shownNodes : []} edges={native ? linkedEdges : []} nodeTypes={nodeTypes} edgeTypes={edgeTypes} proOptions={{ hideAttribution: true }}
           onNodesChange={changeNodes}
           onEdgesChange={changes => setEdges(previous => applyEdgeChanges(changes, previous))}
           onNodeClick={(_, node) => { setSelectedId(node.id); setMenu(undefined); }}
@@ -1010,8 +1037,9 @@ export function App() {
           onSelectionContextMenu={event => openContext(event)}
           onMove={(_, viewport) => setZoom(viewport.zoom)}
           onMoveEnd={(_, viewport) => persistLayout(viewport)}
-          onConnectStart={() => setLinking(true)} onConnect={connect} connectionMode={ConnectionMode.Loose} connectionRadius={28}
-          onConnectEnd={(event, state) => { setLinking(false); connectEnd(event, state); }} onReconnect={reconnect} edgesReconnectable={false} reconnectRadius={reconnectRadius}
+          onConnectStart={(_, start) => setLinking(start.nodeId ?? undefined)}
+          isValidConnection={connection => Boolean(diagram && !linkProblem(diagram, elementIndex.get(connection.source), elementIndex.get(connection.target)))} onConnect={connect} connectionMode={ConnectionMode.Loose} connectionRadius={28}
+          onConnectEnd={(event, state) => { setLinking(undefined); connectEnd(event, state); }} onReconnect={reconnect} edgesReconnectable={false} reconnectRadius={reconnectRadius}
           onReconnectStart={(_, edge, handleType) => { reconnecting.current = { id: edge.id, end: handleType === 'target' ? 'source' : 'target' }; }} onReconnectEnd={() => { reconnecting.current = undefined; }}
           nodesDraggable={native && !hand} nodesConnectable={native && !hand && !derivedRelations} elementsSelectable={native && !hand}
           selectNodesOnDrag={!hand} selectionOnDrag={native && !hand} selectionMode={SelectionMode.Partial} elevateNodesOnSelect={false} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode={null}
@@ -1044,8 +1072,32 @@ export function App() {
           <button role="menuitem" onClick={openSource}><Code2 size={13} /> Edit PlantUML source</button>
           <button role="menuitem" onClick={() => { setMenu(undefined); setShowGallery(true); }}><FilePlus2 size={13} /> New diagram…</button>
         </div>}
-        {elementDraft && <div className="floating-form nowheel" role="dialog" aria-label="Add element"><div className="form-heading"><span>Add {elementDraft.kind}</span><ToolButton title="Cancel adding element" onClick={() => setElementDraft(undefined)}><X size={15} /></ToolButton></div><form onSubmit={event => { event.preventDefault(); addElement(); }}><label>Name<input autoFocus aria-label="New element name" placeholder={`Name this ${elementDraft.kind}`} value={elementDraft.name} onChange={event => setElementDraft({ ...elementDraft, name: event.target.value })} onKeyDown={event => { if (event.key === 'Escape') setElementDraft(undefined); }} /></label><div className="form-actions"><button type="button" onClick={() => setElementDraft(undefined)}>Cancel</button><button className="primary" type="submit" disabled={!elementDraft.name.trim()}><Plus size={14} /> Add element</button></div></form></div>}
-        {relationDraft && <div className="floating-form relation-form nowheel" role="dialog" aria-label="Edit relationship" onKeyDown={event => { if (event.key === 'Escape') setRelationDraft(undefined); }}><div className="form-heading"><span>{relationDraft.relationId ? 'Edit relationship' : 'Connect elements'}</span><ToolButton title="Cancel relationship" onClick={() => setRelationDraft(undefined)}><X size={15} /></ToolButton></div><form onSubmit={event => { event.preventDefault(); saveRelation(); }}>{relationDraft.relationId ? <div className="connection-summary"><span>{diagram?.elements.find(item => item.id === relationDraft.source)?.name}</span><ArrowLeftRight size={14} /><span>{diagram?.elements.find(item => item.id === relationDraft.target)?.name}</span></div> : <div className="endpoint-fields">{(['source', 'target'] as const).map(side => <label key={side}>{side === 'source' ? 'From' : 'To'}<select aria-label={side === 'source' ? 'Source element' : 'Target element'} value={relationDraft[side]} onChange={event => chooseEnd(side, event.target.value)}>{availableEnds.map(item => <option key={item.id} value={item.id}>{item.name || item.kind}</option>)}</select></label>)}</div>}<label>Relationship{fixedNotation ? <span className="notation-name">{relationOptions[0]?.[1]}</span> : <select aria-label="Relationship type" value={relationDraft.arrow} onChange={event => setRelationDraft({ ...relationDraft, arrow: event.target.value })}>{!relationOptions.some(([arrow]) => arrow === relationDraft.arrow) && <option value={relationDraft.arrow}>{relationDraft.arrow}</option>}{relationOptions.map(([arrow, name]) => <option key={arrow} value={arrow}>{name} ({arrow})</option>)}</select>}</label>{!(diagram?.kind === 'network' && relationOptions[0]?.[1] === 'Peer link') && <label>{labelHeading}<input aria-label="Relationship label" autoFocus placeholder="Optional label" value={relationDraft.label} onChange={event => setRelationDraft({ ...relationDraft, label: event.target.value })} /></label>}<div className="form-actions"><button type="button" onClick={() => setRelationDraft(undefined)}>Cancel</button><button className="primary" type="submit"><Check size={14} /> Apply</button></div></form></div>}
+        {elementDraft && <div className="floating-form nowheel" role="dialog" aria-label="Add element"><div className="form-heading"><span>Add {elementDraft.kind}</span><ToolButton title="Cancel adding element" onClick={closeToolDialog}><X size={15} /></ToolButton></div><form onSubmit={event => { event.preventDefault(); addElement(); }}><label>Name<input autoFocus aria-label="New element name" placeholder={`Name this ${elementDraft.kind}`} value={elementDraft.name} onChange={event => setElementDraft({ ...elementDraft, name: event.target.value })} onKeyDown={event => { if (event.key === 'Escape') closeToolDialog(); }} /></label><div className="form-actions"><button type="button" onClick={closeToolDialog}>Cancel</button><button className="primary" type="submit" disabled={!elementDraft.name.trim()}><Plus size={14} /> Add element</button></div></form></div>}
+        {relationDraft && <div className="floating-form relation-form nowheel" role="dialog" aria-label="Edit relationship"
+          onKeyDown={event => { if (event.key === 'Escape') closeToolDialog(); }}>
+          <div className="form-heading"><span>{relationDraft.relationId ? 'Edit relationship' : 'Connect elements'}</span>
+            <ToolButton title="Cancel relationship" onClick={closeToolDialog}><X size={15} /></ToolButton></div>
+          <form onSubmit={event => { event.preventDefault(); void saveRelation(); }}>
+            {relationDraft.relationId
+              ? <div className="connection-summary"><span>{elementIndex.get(relationDraft.source)?.name}</span><ArrowLeftRight size={14} /><span>{elementIndex.get(relationDraft.target)?.name}</span></div>
+              : <div className="endpoint-fields">{(['source', 'target'] as const).map(side =>
+                <label key={side}>{side === 'source' ? 'From' : 'To'}
+                  <select aria-label={side === 'source' ? 'Source element' : 'Target element'} value={relationDraft[side]} onChange={event => chooseEnd(side, event.target.value)}>
+                    {availableEnds.map(item => <option key={item.id} value={item.id} disabled={side === 'source' ? item.kind === 'end' : Boolean(diagram && linkProblem(diagram, elementIndex.get(relationDraft.source), item))}>{item.name || item.kind}</option>)}
+                  </select>
+                </label>)}</div>}
+            <label>Relationship{fixedNotation ? <span className="notation-name">{relationOptions[0]?.[1]}</span>
+              : <select aria-label="Relationship type" value={relationDraft.arrow} onChange={event => setRelationDraft({ ...relationDraft, arrow: event.target.value })}>
+                {!relationOptions.some(([arrow]) => arrow === relationDraft.arrow) && <option value={relationDraft.arrow}>{relationDraft.arrow}</option>}
+                {relationOptions.map(([arrow, name]) => <option key={arrow} value={arrow}>{name} ({arrow})</option>)}
+              </select>}</label>
+            {!(diagram?.kind === 'network' && relationOptions[0]?.[1] === 'Peer link') && <label>{labelHeading}
+              <input aria-label="Relationship label" autoFocus placeholder="Optional label" value={relationDraft.label} onChange={event => setRelationDraft({ ...relationDraft, label: event.target.value })} /></label>}
+            {draftProblem && <p role="status">{draftProblem}</p>}
+            <div className="form-actions"><button type="button" onClick={closeToolDialog}>Cancel</button>
+              <button className="primary" type="submit" disabled={Boolean(draftProblem)}><Check size={14} /> Apply</button></div>
+          </form>
+        </div>}
         {quickAdd && <QuickConnect draft={quickAdd} sourceName={diagram?.elements.find(element => element.id === quickAdd.source)?.name || quickAdd.source} onChange={setQuickAdd} onSubmit={addConnected} onCancel={cancelQuickAdd} />}
         {sourceOpen && <section className="source-panel nowheel" aria-label="PlantUML source editor"><div className="form-heading"><div><Code2 size={15} /><span>PlantUML source</span><small title={sourceTargetLabel}>{sourceTargetLabel} · {sourceDraft !== sourceBase ? 'Unsaved draft' : 'In sync'}</small></div><ToolButton title="Close source editor" onClick={() => setSourceOpen(false)}><X size={15} /></ToolButton></div>{sourceChanged && <div className="draft-notice">The document changed. Your draft is preserved. Reload the current source before making further changes.<button onClick={reloadSource}>Reload source</button></div>}<textarea aria-label="PlantUML source" spellCheck={false} value={sourceDraft} onChange={event => setSourceDraft(event.target.value)} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); commit({ type: 'replaceSource', source: sourceDraft }, sourceVersion, sourceDiagram); } if (event.key === 'Tab') { event.preventDefault(); const target = event.currentTarget, start = target.selectionStart, end = target.selectionEnd; setSourceDraft(sourceDraft.slice(0, start) + '  ' + sourceDraft.slice(end)); requestAnimationFrame(() => { target.selectionStart = target.selectionEnd = start + 2; }); } }} /><div className="source-footer"><span>Ctrl+Enter to apply · Escape leaves your draft</span><button className="primary" onClick={() => commit({ type: 'replaceSource', source: sourceDraft }, sourceVersion, sourceDiagram)} disabled={sourceDraft === sourceBase || Boolean(sourceChanged)}><Check size={13} /> Apply changes</button></div></section>}
         {propertiesDraft && <PropertiesForm key={propertiesDraft.element.id} element={propertiesDraft.element} onCancel={() => setPropertiesDraft(undefined)} onApply={properties => void commit({ type: 'properties', elementId: propertiesDraft.element.id, ...properties }, propertiesDraft.version, propertiesDraft.diagramId).then(applied => { if (applied) setPropertiesDraft(undefined); })} />}

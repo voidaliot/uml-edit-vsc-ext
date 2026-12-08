@@ -16,7 +16,7 @@
 }
 .shape-library .palette-list button:active { cursor: grabbing; }
 .shape-library .palette-list button span { white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
-.shape-library .palette-list .stencil { color: var(--brand); }
+.shape-library .palette-list .stencil { color: color-mix(in srgb, var(--brand) 72%, var(--text)); }
 .create-link { margin-top: 10px; width: 100%; justify-content: flex-start; font-size: 11px; }
 .outline-item { padding-left: 8px; }
 .outline-item .stencil { width: 18px; height: 17px; flex: none; color: var(--muted); }
@@ -32,8 +32,8 @@
 .starter-list .stencil { width: 21px; height: 18px; }
 .uml-node:not(.linkable) .uml-handle { opacity: 0; pointer-events: none; }
 .select-tool .linkable .uml-handle { cursor: crosshair; }
-.drawing-link .linkable:hover { outline: 2px solid var(--accent); outline-offset: 3px; }
-.drawing-link .linkable:hover .uml-handle, .linkable .uml-handle.valid { opacity: 1; background: var(--accent); }
+.drawing-link [data-legal-target="true"]:hover .linkable { outline: 2px solid var(--accent); outline-offset: 3px; }
+.drawing-link [data-legal-target="true"]:hover .linkable .uml-handle, .linkable .uml-handle.valid { opacity: 1; background: var(--accent); }
 .uml-handle.connectable:not(.sequence-handle)::before { content: ''; position: absolute; inset: -4px; }
 .kind-object .node-title .node-name { text-decoration: underline; text-underline-offset: 2px; }
 .kind-class .node-title, .kind-abstract .node-title, .kind-interface:not(.symbol-notation) .node-title,
@@ -48,7 +48,7 @@
 @media (forced-colors: active) {
   .shape-library .palette-list button { border-color: ButtonText; }
   .shape-library .palette-list .stencil { color: ButtonText; }
-  .uml-node.is-selected, .drawing-link .linkable:hover { outline: 2px solid Highlight; }
+  .uml-node.is-selected, .drawing-link [data-legal-target="true"]:hover .linkable { outline: 2px solid Highlight; }
 }
 
 .shape-filter { width: 100%; margin: 0 0 4px; }
@@ -64,3 +64,6 @@
   .palette-hint { margin-block: 3px; }
   .outline-heading { padding-block: 3px; }
 }
+
+.drawing-link [data-legal-target="false"]:hover .uml-node { cursor: not-allowed; outline: 1px dashed var(--vscode-errorForeground, #d95b50); }
+.hand-tool .uml-handle { display: none; }

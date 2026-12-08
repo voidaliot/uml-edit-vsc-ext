@@ -154,11 +154,14 @@ With `--model`, external file changes update the canvas, diagram edits are writt
 npx playwright install chromium
 npm run test:web
 npm run test:native
+npm run test:native:gestures
 npm run test:corpus
 npm run test:corpus -- --examples /path/to/plantuml-examples/doc
 node scripts/compare-layouts.mjs --examples /path/to/plantuml-examples/doc --phase updated
 npm run package
 ```
+
+The gesture test opens the Order example through the VS Code Explorer in a disposable workspace. It checks palette placement, movement, a handle-to-body link, rejection of an invalid drop, undo, redo, save and reopen. It downloads VS Code 1.104.3 by default. Set `VSCODE_EXECUTABLE_PATH` to reuse that binary and `UML_SCREENSHOTS` to choose the capture folder. On headless Linux, run it under Xvfb.
 
 Corpus checks report native syntax coverage; they do not invoke an external renderer. The supplied examples currently contain 37 diagram-bearing files that parse natively, three engine utility listings and one shared style file. The report lists each input and its diagnostics. Browser tests create, rename, move, add and remove elements for every starter family, with separate real-file synchronization tests. These checks do not establish exhaustive PlantUML grammar compatibility.
 

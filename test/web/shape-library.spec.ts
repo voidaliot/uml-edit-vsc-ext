@@ -66,3 +66,35 @@ test('drop a state marker on its owner and cancel a palette drag without editing
   expect(await source(page)).toBe(initial);
 });
 
+
+test('preserves the filtered shape library and keyboard focus after creation', async ({ page }) => {
+  await page.goto('/?example=archimate');
+  const filter = page.getByRole('searchbox', { name: 'Filter shapes' });
+  await filter.fill('process');
+  const process = tile(page, 'Business_Process');
+  await process.focus(); await page.keyboard.press('Enter'); await nameShape(page, 'Dispatch');
+  await expect(filter).toHaveValue('process');
+  await expect(process).toBeFocused();
+  expect(await source(page)).toContain('Dispatch');
+});
+
+test('adding a duplicate idea preserves the old idea’s placement through undo and redo', async ({ page }) => {
+  const input = '@startmindmap\n* Root\n** First\n** Second\n*** Same\n@endmindmap';
+  await page.addInitScript(value => Object.defineProperty(window, '__ALIOT_INITIAL_SOURCE__', { value }), input);
+  await page.goto('/');
+  const named = (value: string) => page.locator('.react-flow__node').filter({ has: page.getByText(value, { exact: true }) });
+  const original = named('Same');
+  const box = (await original.boundingBox())!;
+  await drag(page, original.locator('.node-title'), box.x + box.width / 2 + 91, box.y + box.height / 2 + 57);
+  const saved = await original.evaluate(element => (element as HTMLElement).style.transform);
+  await named('First').locator('.node-title').click();
+  await tile(page, 'idea').click(); await nameShape(page, 'Same');
+  await expect(original).toHaveCount(2);
+  await expect.poll(() => original.nth(1).evaluate(element => (element as HTMLElement).style.transform)).toBe(saved);
+  await page.getByRole('button', { name: 'Undo (Ctrl+Z)', exact: true }).click();
+  await expect(original).toHaveCount(1);
+  expect(await original.evaluate(element => (element as HTMLElement).style.transform)).toBe(saved);
+  await page.getByRole('button', { name: 'Redo (Ctrl+Shift+Z)', exact: true }).click();
+  await expect(original).toHaveCount(2);
+  expect(await original.nth(1).evaluate(element => (element as HTMLElement).style.transform)).toBe(saved);
+});
