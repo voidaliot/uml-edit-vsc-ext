@@ -108,9 +108,16 @@ function placement(point: ElementPlacement): ElementPlacement {
   return result;
 }
 
+/** Check provider metadata before loading, then the actual byte count before decoding or writing. */
+export function validateLayoutSize(size: number): void {
+  if (!Number.isSafeInteger(size) || size < 0 || size > MAX_LAYOUT_FILE_BYTES) throw new Error('The layout file must be at most 32 MiB.');
+}
+
 /** Reads a layout file. Unknown fields are ignored; geometry is validated strictly. */
 export function parseLayoutFile(text: string): Layouts {
-  if (typeof text !== 'string' || text.length > MAX_LAYOUT_FILE_BYTES || bytes(text) > MAX_LAYOUT_FILE_BYTES) throw new Error('The layout file exceeds the 32 MiB size limit.');
+  if (typeof text !== 'string') throw new Error('The layout file must be text.');
+  validateLayoutSize(text.length);
+  validateLayoutSize(bytes(text));
   let document: unknown;
   try { document = JSON.parse(text); } catch { throw new Error('The layout file is not valid JSON.'); }
   if (!record(document)) throw new Error('The layout file must contain a JSON object.');
