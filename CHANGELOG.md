@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 — 2026-12-08
+
+- Preserve diagram positions and layout undo history when a layout file cannot be read temporarily.
+- Check source and layout file sizes before processing and leave unsupported layout files untouched.
+
 ## 0.9.0 — 2026-12-08
 
 - Added a compact canvas-first editor with a Library sheet for narrow VS Code panes.
