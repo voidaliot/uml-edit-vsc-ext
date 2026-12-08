@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { parseDocument } from './core/parser';
 import { applyDiagramEdit } from './core/edits';
 import { starterSource } from './core/templates';
-import { isPlantUmlFile, layoutFileName, parseLayoutFile, serializeLayoutFile, validateSource } from './core/layout-file';
+import { isPlantUmlFile, layoutFileName, parseLayoutFile, serializeLayoutFile, validateLayoutSize, validateSource } from './core/layout-file';
 import type { DiagramKind, DiagramLayout, ExportFormat, HostMessage, Layouts, WebviewMessage } from './shared/protocol';
 import { mergeLayoutPositions, minimalTextChange, requireDocumentVersion, validWebviewMessage } from './host/messages';
 
@@ -40,8 +40,9 @@ interface LayoutState {
   written: string | null;
   /** Non-zero while this editor runs a native undo/redo, so the change is not treated as external. */
   nativeHistory: number;
-  error?: string;
-  loaded: Promise<void>;
+  readError?: string;
+  contentError?: string;
+  loaded: Promise<boolean>;
   watcher?: vscode.Disposable;
 }
 
@@ -191,7 +192,8 @@ export class UmlEditorProvider implements vscode.CustomTextEditorProvider, vscod
       case 'ready': {
         session.ready = true;
         this.sendDocument(session);
-        const error = this.state(document).error;
+        const { readError, contentError } = this.state(document);
+        const error = readError ?? contentError;
         if (error) await this.post(session, { type: 'error', message: error });
         if (session.showSourceOnReady) { session.showSourceOnReady = false; await this.post(session, { type: 'showSource' }); }
         break;
@@ -200,6 +202,7 @@ export class UmlEditorProvider implements vscode.CustomTextEditorProvider, vscod
         await this.enqueueEdit(document, async () => {
           requireDocumentVersion(document.version, message.version);
           const before = document.getText();
+          validateSource(before);
           const after = applyDiagramEdit(before, message.diagramId, message.edit, { kind: message.kind });
           validateSource(after);
           await this.replaceText(document, before, after, document.version);
@@ -212,14 +215,16 @@ export class UmlEditorProvider implements vscode.CustomTextEditorProvider, vscod
       case 'layout':
         await this.enqueueEdit(document, async () => {
           if (message.version !== undefined) requireDocumentVersion(document.version, message.version);
-          if (!parseDocument(document.getText()).diagrams.some(item => item.id === message.diagramId)) return;
+          const source = document.getText();
+          validateSource(source);
+          if (!parseDocument(source).diagrams.some(item => item.id === message.diagramId)) return;
           const state = this.state(document), id = message.diagramId;
           const current: Placement = state.positions[id] ?? { positions: Object.create(null) };
           const layout = mergeLayoutPositions(current, message.layout, message.basePositions, message.baseBends);
           if (layout.viewport) state.viewports[id] = { ...layout.viewport }; else delete state.viewports[id];
           this.scheduleViewports(document.uri, state);
           if (!samePlacement(current, layout)) {
-            const step: LayoutStep = { diagramId: id, before: state.positions[id], after: copyPlacement(layout), sourceText: document.getText(), ...(message.linked ? { linked: true } : {}) };
+            const step: LayoutStep = { diagramId: id, before: state.positions[id], after: copyPlacement(layout), sourceText: source, ...(message.linked ? { linked: true } : {}) };
             const positions = withPlacement(state.positions, id, step.after);
             await this.writeLayoutFile(state, positions);
             state.positions = positions;
@@ -308,11 +313,11 @@ export class UmlEditorProvider implements vscode.CustomTextEditorProvider, vscod
     if (state) return state;
     const file = layoutFileUri(document.uri);
     const viewports = document.uri.scheme === 'untitled' ? {} : this.context.workspaceState.get<Record<string, Viewport>>(this.viewportKey(key), {});
-    state = { file, positions: Object.create(null), viewports: Object.assign(Object.create(null), viewports), undo: [], redo: [], text: document.getText(), written: null, nativeHistory: 0, loaded: Promise.resolve() };
+    state = { file, positions: Object.create(null), viewports: Object.assign(Object.create(null), viewports), undo: [], redo: [], text: document.getText(), written: null, nativeHistory: 0, loaded: Promise.resolve(false) };
     this.states.set(key, state);
     if (file) {
       const current = state;
-      current.loaded = this.readLayoutFile(current).catch(error => { current.error = errorMessage(error); });
+      current.loaded = this.readLayoutFile(current);
       const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.joinPath(file, '..'), basename(file.path)));
       const reload = () => { void this.enqueueEdit(document, () => this.reloadLayoutFile(document, current)); };
       watcher.onDidChange(reload); watcher.onDidCreate(reload); watcher.onDidDelete(reload);
@@ -328,50 +333,82 @@ export class UmlEditorProvider implements vscode.CustomTextEditorProvider, vscod
     this.states.delete(key);
   }
 
-  private async readFile(uri: vscode.Uri): Promise<string | null> {
-    try { return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)); }
-    catch (error) { if (error instanceof vscode.FileSystemError && error.code === 'FileNotFound') return null; throw error; }
+  /** Companion files are chosen automatically. Do not follow provider-reported links. */
+  private async layoutStat(uri: vscode.Uri): Promise<vscode.FileStat | undefined> {
+    try {
+      const stat = await vscode.workspace.fs.stat(uri);
+      if (stat.type !== vscode.FileType.File) throw new Error('The layout must be a regular file.');
+      return stat;
+    } catch (error) {
+      if (error instanceof vscode.FileSystemError && error.code === 'FileNotFound') return undefined;
+      throw error;
+    }
   }
 
-  private async readLayoutFile(state: LayoutState): Promise<void> {
-    const text = await this.readFile(state.file!);
+  private async readLayoutFile(state: LayoutState): Promise<boolean> {
+    let text: string | null = null;
+    try {
+      const stat = await this.layoutStat(state.file!);
+      if (stat) {
+        validateLayoutSize(stat.size);
+        const data = await vscode.workspace.fs.readFile(state.file!);
+        validateLayoutSize(data.byteLength);
+        text = new TextDecoder().decode(data);
+      }
+    } catch (error) {
+      if (!(error instanceof vscode.FileSystemError && error.code === 'FileNotFound')) {
+        state.readError = errorMessage(error);
+        return false;
+      }
+    }
+    state.readError = undefined;
+    if (text === state.written) return false;
     state.written = text;
-    state.error = undefined;
+    state.contentError = undefined;
     state.positions = Object.create(null);
-    if (text === null) return;
+    if (text === null) return true;
     try { state.positions = parseLayoutFile(text); }
-    catch (error) { state.error = `${basename(state.file!.path)}: ${errorMessage(error)} Manual placements are ignored until the file is fixed; moving an element replaces it.`; }
+    catch (error) { state.contentError = `${basename(state.file!.path)}: ${errorMessage(error)} Manual placements are ignored until the file is fixed; moving an element replaces it.`; }
+    return true;
   }
 
   /** External changes (a checkout, a hand edit) replace placement and start a new placement history. */
   private async reloadLayoutFile(document: vscode.TextDocument, state: LayoutState): Promise<void> {
     if (this.states.get(document.uri.toString()) !== state) return;
-    const text = await this.readFile(state.file!);
-    if (text === state.written) return;
-    await this.readLayoutFile(state);
-    state.undo.length = 0; state.redo.length = 0;
-    this.broadcast(document.uri);
-    if (state.error) for (const session of this.sessions) if (session.document.uri.toString() === document.uri.toString()) void this.post(session, { type: 'error', message: state.error });
+    const changed = await this.readLayoutFile(state);
+    if (changed) {
+      state.undo.length = 0; state.redo.length = 0;
+      this.broadcast(document.uri);
+    }
+    const error = state.readError ?? (changed ? state.contentError : undefined);
+    if (error) for (const session of this.sessions) if (session.document.uri.toString() === document.uri.toString()) void this.post(session, { type: 'error', message: error });
   }
 
   private async writeLayoutFile(state: LayoutState, positions: Layouts): Promise<void> {
     if (!state.file) return;
     const text = serializeLayoutFile(positions) ?? null;
     if (text === state.written) return;
+    const stat = await this.layoutStat(state.file);
+    if (stat) validateLayoutSize(stat.size);
     if (text === null) {
       try { await vscode.workspace.fs.delete(state.file, { useTrash: false }); }
       catch (error) { if (!(error instanceof vscode.FileSystemError && error.code === 'FileNotFound')) throw error; }
-    } else await vscode.workspace.fs.writeFile(state.file, new TextEncoder().encode(text));
+    } else {
+      const data = new TextEncoder().encode(text);
+      validateLayoutSize(data.byteLength);
+      await vscode.workspace.fs.writeFile(state.file, data);
+    }
     // A failed write must remain retryable and must not consume a history step.
     state.written = text;
-    state.error = undefined;
+    state.readError = undefined;
+    state.contentError = undefined;
   }
 
   private async moveLayoutFiles(files: [vscode.Uri, vscode.Uri | undefined][]): Promise<void> {
     const involved = new Set(files.map(([uri]) => uri.toString()));
     await Promise.all(files.map(async ([from, to]) => {
       const source = layoutFileUri(from);
-      if (!source || involved.has(source.toString()) || await this.readFile(source).catch(() => null) === null) return;
+      if (!source || involved.has(source.toString()) || !await this.layoutStat(source).catch(() => undefined)) return;
       try {
         if (!to) await vscode.workspace.fs.delete(source, { useTrash: true });
         else {

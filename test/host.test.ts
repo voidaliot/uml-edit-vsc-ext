@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { minimalTextChange, requireDocumentVersion, validWebviewMessage } from '../src/host/messages';
 
 describe('host message boundary', () => {
@@ -75,3 +75,40 @@ describe('minimal source changes', () => {
   it('does not create an undo entry for an unchanged document', () => expect(minimalTextChange('a', 'a')).toBeUndefined());
 });
 
+
+describe('layout reload', () => {
+  it('keeps placement history when the same file returns after a temporary read failure', async () => {
+    const { workspace } = await import('vscode');
+    const { UmlEditorProvider } = await import('../src/extension');
+    const provider = new UmlEditorProvider({} as import('vscode').ExtensionContext);
+    const uri = { path: '/order.puml', toString: () => '/order.puml' } as import('vscode').Uri;
+    const document = { uri } as import('vscode').TextDocument;
+    const written = '{"version":1,"diagrams":{"diagram-1":{"positions":{"A":{"x":1,"y":2}}}}}';
+    const positions = { 'diagram-1': { positions: { A: { x: 1, y: 2 } } } };
+    const step = { diagramId: 'diagram-1', sourceText: 'class A' };
+    const state = {
+      file: { path: '/order.puml.layout.json' } as import('vscode').Uri, positions, written,
+      undo: [step], redo: [step], text: step.sourceText, viewports: {}, nativeHistory: 0, loaded: Promise.resolve(true),
+    };
+    provider['states'].set(uri.toString(), state);
+    const postMessage = vi.fn().mockResolvedValue(true);
+    provider['sessions'].add({ document, panel: { webview: { postMessage } } as unknown as import('vscode').WebviewPanel, ready: true, disposed: false });
+    vi.mocked(workspace.fs.readFile).mockRejectedValueOnce(new Error('Temporarily unavailable')).mockResolvedValueOnce(new TextEncoder().encode(written));
+    await provider['reloadLayoutFile'](document, state);
+    expect(postMessage).toHaveBeenCalledWith({ type: 'error', message: 'Temporarily unavailable' });
+    await provider['reloadLayoutFile'](document, state);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(state.positions).toBe(positions);
+    expect(state.undo).toEqual([step]);
+    expect(state.redo).toEqual([step]);
+    provider.dispose();
+  });
+});
+
+vi.mock('vscode', () => ({
+  FileType: { File: 1 }, FileSystemError: class extends Error {},
+  workspace: {
+    fs: { stat: async () => ({ type: 1, size: 72 }), readFile: vi.fn() },
+    onDidChangeTextDocument: () => ({ dispose() {} }), onDidRenameFiles: () => ({ dispose() {} }), onDidDeleteFiles: () => ({ dispose() {} }),
+  },
+}));

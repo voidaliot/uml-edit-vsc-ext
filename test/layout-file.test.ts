@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { bendKey, bendKeyParts, isPlantUmlFile, layoutFileName, parseLayoutFile, positionsOf, relationBendKeys, serializeLayoutFile, validateSource } from '../src/core/layout-file';
+import { bendKey, bendKeyParts, isPlantUmlFile, layoutFileName, parseLayoutFile, positionsOf, relationBendKeys, serializeLayoutFile, validateLayoutSize, MAX_LAYOUT_FILE_BYTES, validateSource } from '../src/core/layout-file';
 
 describe('layout file', () => {
+  it('accepts layout byte counts through the file limit', () => {
+    for (const size of [0, 512, MAX_LAYOUT_FILE_BYTES]) expect(() => validateLayoutSize(size)).not.toThrow();
+    expect(() => validateLayoutSize(MAX_LAYOUT_FILE_BYTES + 1)).toThrow('32 MiB');
+  });
+
   it('names the companion file after the full PlantUML file name', () => {
     expect(layoutFileName('/work/order.puml')).toBe('/work/order.puml.layout.json');
     for (const name of ['a.puml', 'a.PlantUML', 'a.pu', 'a.iuml']) expect(isPlantUmlFile(name)).toBe(true);
