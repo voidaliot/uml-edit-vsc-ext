@@ -6,9 +6,9 @@ Create and edit diagrams directly in VS Code: rename a class, connect components
 
 **33 diagram families · Visual and source editing · Plain PlantUML files · Runs locally · MIT licensed**
 
-![Class diagram with editable members, an element outline, and synchronized PlantUML source in Aliot UML Editor.](media/screenshots/visual-and-source.png)
+![Native VS Code editor showing the shape library, the Order model and an Invoice dependency.](media/screenshots/graphical-editor.png)
 
-*The actual editor, shown in its standalone preview with the bundled Order model example.*
+*The Order model in VS Code. Invoice was placed from the library and connected to Order by dragging a handle.*
 
 ## Why Aliot UML Editor?
 
@@ -26,7 +26,7 @@ Requires **VS Code 1.104.0 or later** on a desktop or remote extension host.
 
 1. Install **Aliot UML Editor** from the Extensions view, or run `ext install voidaliot.aliot-uml-editor` from Quick Open (**Ctrl+P** / **Cmd+P**). For a downloaded `.vsix`, use **Extensions: Install from VSIX…** from the Command Palette.
 2. Run **Aliot UML: New Diagram** and choose a template, or open an existing `.puml`, `.plantuml`, `.pu`, or `.iuml` file. Pick **Blank** in the gallery to draw from an empty canvas.
-3. Add elements from the palette in the outline, or right-click the canvas to place one there. Double-click a label or compartment to edit it. Drag connection handles to create supported relationships.
+3. Drag a shape from the **Shape library** to its place on the canvas. To use the keyboard, focus a shape and press **Enter**. For a nested item, select its owner first. Double-click a name or compartment to edit it. Drag a handle onto a target, or choose **Connect elements** and select both ends and the relationship type.
 4. Select with a click, Shift-click, a dragged marquee or **Ctrl+A** / **Cmd+A**; press **Delete** to remove the selection, or drag it to arrange.
 5. Save with **Ctrl+S** / **Cmd+S**. Manual positions are saved automatically in the layout file.
 

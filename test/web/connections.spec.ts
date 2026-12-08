@@ -40,7 +40,7 @@ test('a connection released on empty canvas adds a connected element there in on
   const drop = { x: order.x + order.width + 260, y: order.y + 260 };
   await dragFromHandle(page, 'Order', 'right', drop);
   const chooser = page.getByRole('menu', { name: 'Add connected element' });
-  await expect(chooser.getByRole('menuitem')).toHaveText([/class$/, /interface/, /abstract class/, /enum/, /annotation/, /Cancel/]);
+  await expect(chooser.getByRole('menuitem')).toHaveText([/class$/, /interface/, /abstract class/, /enum/, /annotation/, /package/, /note/, /namespace/, /Cancel/]);
   await chooser.getByRole('menuitem', { name: 'interface' }).click();
   await page.getByRole('textbox', { name: 'New element name' }).fill('Payable');
   await page.getByRole('button', { name: 'Add and connect' }).click();

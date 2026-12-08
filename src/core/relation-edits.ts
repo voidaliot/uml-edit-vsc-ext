@@ -2,6 +2,7 @@ import type { DiagramBlock, DiagramEdit, DiagramElement } from '../shared/protoc
 import { parseDocument } from './parser';
 import { codeLines, parseDeclaration, parseRelation, reference, unquote } from './syntax';
 import { familyFor } from './families/registry';
+import { endpoint } from './authoring';
 import { pseudoKinds } from './kinds';
 import type { EditOptions } from './edits';
 
@@ -28,7 +29,7 @@ export function addConnectedElement(source: string, block: DiagramBlock, edit: C
   const known = new Set(block.elements.map(element => element.id));
   const added = next?.elements.filter(element => !known.has(element.id)) ?? [];
   // The relationship needs exactly one new endpoint, and the source must keep its identity.
-  if (added.length !== 1 || added[0].meta?.container || added[0].kind.startsWith('sequence-') || !next!.elements.some(element => element.id === edit.source)) throw new Error('This element cannot be added and connected in one step. Add it first, then connect it.');
+  if (added.length !== 1 || !endpoint(next!, added[0]) || !next!.elements.some(element => element.id === edit.source)) throw new Error('This element cannot be added and connected in one step. Add it first, then connect it.');
   return apply(withElement, block.id, { type: 'addRelation', source: edit.source, target: added[0].id, arrow: edit.arrow, label: edit.label, sequenceRow: edit.sequenceRow }, options);
 }
 

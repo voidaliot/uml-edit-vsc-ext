@@ -1,5 +1,5 @@
 import type { DiagramBlock, DiagramElement } from '../shared/protocol';
-import { declarationKinds } from './kinds';
+import { declarationKinds, sequenceParticipantKinds } from './kinds';
 
 export function supportsLinks(block: DiagramBlock): boolean {
   return declarationKinds.has(block.kind) || ['sequence', 'c4', 'archimate', 'chen', 'dot', 'network', 'gantt'].includes(block.kind) || Boolean(block.meta?.legacy);
@@ -10,7 +10,7 @@ export function endpoint(block: DiagramBlock, item: DiagramElement) {
   if (item.kind === 'note' && item.id === `note-${item.startLine}`) return false;
   if (block.meta?.legacy) return ['activity', 'start', 'end', 'fork', 'join'].includes(item.kind);
   if (block.kind === 'chen') return item.kind === 'chen-relationship' || item.kind === 'chen-entity';
-  if (item.meta?.container) return block.kind === 'state' && item.kind === 'state';
+  if (item.meta?.container) return declarationKinds.has(block.kind);
   return true;
 }
 
@@ -28,29 +28,38 @@ export function linkProblem(block: DiagramBlock, from?: DiagramElement, to?: Dia
 }
 
 export function placementOwner(block: DiagramBlock, kind: string, item?: DiagramElement): { parentId?: string; problem?: string } {
+  if (block.kind === 'sequence' && !sequenceParticipantKinds.includes(kind) && !block.elements.some(item => endpoint(block, item))) return { problem: 'Place a participant before adding a sequence event.' };
   const owner = (valid: boolean, hint: string) => valid && item ? { parentId: item.id } : { problem: hint };
   if (kind === 'initial' || kind === 'final') return owner(item?.kind === 'state', 'Drop this marker on a state.');
+  if (block.kind === 'sequence' && ['activate','deactivate','destroy'].includes(kind)) return owner(Boolean(item && endpoint(block, item)), 'Drop this tool on a participant.');
   if (!item) return {};
   switch (block.kind) {
     case 'mindmap': case 'wbs': return owner(!item.meta?.standaloneTitle, 'Drop on an idea or task to add a child.');
     case 'json': case 'yaml': return owner(['object', 'array'].includes(String(item.meta?.dataType)), 'Drop on an object or array to add a child.');
     case 'files': return owner(item.kind === 'files-folder', 'Drop on a folder to add a path.');
     case 'salt': return owner(item.kind === 'salt-panel', 'Drop on a panel to add a control.');
-    case 'network': if (kind !== 'bus') return owner(item.kind === 'network-bus', 'Drop a device on a network bus.'); break;
+    case 'network': if (kind !== 'bus') return owner(item.kind === 'network-bus' || kind !== 'group' && item.kind === 'network-group', 'Drop on a network bus or a compatible group.'); break;
     case 'board': if (kind === 'card') return owner(['board-column','board-card'].includes(item.kind), 'Drop a card on a column or parent card.'); break;
     case 'chen': if (kind === 'attribute') return owner(Boolean(item.meta?.body), 'Drop an attribute on an owner with a body.'); break;
-    case 'sequence': if (kind === 'note') return owner(endpoint(block, item), 'Drop a note on a participant.'); break;
+    case 'activity': case 'sdl':
+      if (!block.meta?.legacy && (item.kind === 'partition' || kind === 'note' && (item.kind === 'activity' || item.kind.startsWith('sdl-')))) return { parentId: item.id };
+      break;
+    case 'sequence':
+      if (kind === 'ref') return owner(endpoint(block, item), 'Drop on a lifeline or empty canvas to span the participants.');
+      if (['alt','opt','loop','par','break','critical','group','delay','divider'].includes(kind)) return {};
+      if (kind === 'note') return owner(endpoint(block, item), 'Drop a note on a participant.'); break;
     case 'regex': case 'math': case 'latex': case 'jcckit': case 'chart': case 'chronology': case 'gantt': return {};
   }
+  if (block.kind === 'state' && item.kind === 'state-region') return { parentId: item.id };
   if ((declarationKinds.has(block.kind) || ['dot','archimate','c4'].includes(block.kind)) && item.meta?.container && item.meta.editable !== false &&
-      item.kind !== 'namespace' && !block.elements.some(child => child.kind === 'state-region' && child.parentId === item.id)) return { parentId: item.id };
+      !block.elements.some(child => child.kind === 'state-region' && child.parentId === item.id)) return { parentId: item.id };
   return { problem: 'Drop on empty canvas or on a compatible owner.' };
 }
 
 export function creationHint(block: DiagramBlock) {
   switch (block.kind) {
     case 'state': return 'Drop markers on a state. Drag a handle to draw a transition.';
-    case 'sequence': return 'Drop lifelines across the canvas. Connect at a message row.';
+    case 'sequence': return 'Place a lifeline first. Drop a reference on a lifeline, or on empty canvas to span the participants. Connect at a message row.';
     case 'gantt': case 'chronology': return 'Drop along the time axis to set the date.';
     case 'timing': return 'Place signals vertically. Timestamps set the horizontal scale.';
     case 'mindmap': case 'wbs': return 'Drop on a parent to create a child. Depth determines the links.';

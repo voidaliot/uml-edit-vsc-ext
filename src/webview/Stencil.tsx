@@ -2,6 +2,13 @@ import type { DiagramKind } from '../shared/protocol';
 
 // Silhouettes use the editor foreground so the same stencil works in light and high-contrast themes.
 const paths = {
+  abstract: 'M3 3h26v20H3z M3 11h26 M8 8l2-4m1 4 2-4m1 4 2-4 M7 15h11 M7 19h7',
+  stereotype: 'M3 3h26v20H3z M3 13h26 M8 6l-2 2 2 2m16-4 2 2-2 2 M11 8h10 M7 17h13',
+  boundary: 'M5 4v18 M5 13h7 M28 13a8 8 0 1 1-16 0 8 8 0 1 1 16 0z',
+  controlSymbol: 'M24 13a8 8 0 1 1-8-8h3 M14 2l5 3-5 3',
+  entitySymbol: 'M24 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0z M6 22h20',
+  activation: 'M16 1v5m0 14v5 M12 6h8v14h-8z',
+  destroy: 'M16 1v10 M10 12l12 12m0-12L10 24',
   classifier: 'M3 3h26v20H3z M3 10h26 M3 16h26 M7 7h9 M7 13h6 M7 19h12',
   object: 'M3 4h26v18H3z M3 12h26 M9 8h14 M9 10h14 M7 17h10',
   actor: 'M19 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M16 8v8 M8 11h16 M16 16l-6 7m6-7 6 7',
@@ -38,7 +45,8 @@ const paths = {
 };
 type Shape = keyof typeof paths;
 const groups: [Shape, string[]][] = [
-  ['classifier',['class','abstract class','abstract','interface','enum','enumeration','annotation','entity']],
+  ['classifier',['class','entity']], ['abstract',['abstract class','abstract']], ['stereotype',['interface','enum','enumeration','annotation']],
+  ['activation',['activate','deactivate']], ['destroy',['destroy']],
   ['object',['object','data-object','data-array']], ['actor',['actor','person','Business_Actor']],
   ['oval',['usecase','ellipse','circle','attribute','boundary','control']], ['component',['component']],
   ['package',['folder','package','namespace','partition','files-folder','column']],
@@ -57,9 +65,18 @@ const groups: [Shape, string[]][] = [
 ];
 const shapes = new Map(groups.flatMap(([shape, kinds]) => kinds.map(kind => [kind, shape] as const)));
 export function Stencil({ kind, family }: { kind: string; family?: DiagramKind }) {
-  const shape = kind === 'task' && family === 'gantt' ? 'task'
+  const name = kind.replace(/_Ext$/, '');
+  const semanticShape: Shape | undefined = /(?:Db|cylinder)$/.test(name) ? 'cylinder' : /Queue$/.test(name) ? 'queue'
+    : /(?:Person|Actor|Role)$/.test(name) ? 'actor' : /(?:Boundary|Grouping|Group|cluster)$/.test(name) ? 'package'
+    : /(?:Node|Device)$/.test(name) ? 'cube' : /Component$/.test(name) ? 'component'
+    : /(?:Service|Process|Function)$/.test(name) ? 'rounded' : /(?:Entity|DataObject|Object)$/.test(name) ? 'object'
+    : /(?:Or|And)$/.test(name) ? 'end' : undefined;
+  const shape = family === 'sequence' && kind === 'boundary' ? 'boundary'
+    : family === 'sequence' && kind === 'control' ? 'controlSymbol'
+    : family === 'sequence' && kind === 'entity' ? 'entitySymbol'
+    : kind === 'task' && family === 'gantt' ? 'task'
     : kind === 'interface' && (family === 'component' || family === 'deployment') ? 'interface'
-    : shapes.get(kind) ?? shapes.get(kind.replace(/^(?:c4|archimate|chen|dot|network|board|git|gantt|chronology|timing|sequence)-/, '')) ?? 'box';
+    : semanticShape ?? shapes.get(kind) ?? shapes.get(kind.replace(/^(?:c4|archimate|chen|dot|network|board|git|gantt|chronology|timing|sequence)-/, '')) ?? 'box';
   return <svg className="stencil" viewBox="0 0 32 26" width="32" height="26" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round">
     <path d={paths[shape]} />{['start','stop','initial','final','end'].includes(kind) && <circle cx="16" cy="13" r={['start','initial'].includes(kind) ? 10 : 6.5} fill="currentColor" />}
   </svg>;

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
-import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
 import { downloadAndUnzipVSCode } from '@vscode/test-electron';
 
@@ -17,13 +16,14 @@ await mkdir(join(profile, 'User'), { recursive: true });
 await mkdir(folder);
 await writeFile(join(profile, 'User', 'settings.json'), JSON.stringify({
   'workbench.startupEditor': 'none', 'workbench.colorTheme': process.env.UML_THEME || 'Default Dark Modern',
+  'workbench.secondarySideBar.defaultVisibility': 'hidden', 'git.openRepositoryInParentFolders': 'never',
   'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'editor.accessibilitySupport': 'off',
 }));
 const file = join(folder, 'order-model.puml');
 await copyFile(join(root, 'examples/order-model.puml'), file);
 await copyFile(join(root, 'examples/order-model.puml.layout.json'), file + '.layout.json');
 const binary = process.env.VSCODE_EXECUTABLE_PATH || await downloadAndUnzipVSCode({ version: '1.104.3', cachePath: join(cache, 'vscode') });
-const args = [folder, file, '--new-window', '--disable-extensions', '--disable-workspace-trust', '--skip-welcome',
+const args = [folder, '--new-window', '--disable-workspace-trust', '--skip-welcome',
   '--skip-release-notes', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
   '--user-data-dir=' + profile, '--extensions-dir=' + join(run, 'extensions'), '--extensionDevelopmentPath=' + root];
 const host = spawn(binary, args, { stdio: ['ignore', 'ignore', 'inherit'] });
@@ -34,17 +34,27 @@ try {
   const port = (await readFile(portFile, 'utf8')).split('\n')[0];
   browser = await chromium.connectOverCDP('http://127.0.0.1:' + port);
   const context = browser.contexts()[0];
-  const frame = async () => {
+  context.setDefaultTimeout(10000);
+  const frame = async (workbench) => {
     let found;
     await expect.poll(async () => {
       for (const page of context.pages()) for (const f of page.frames()) {
         if (await f.locator('[data-element-id="Order"]').count().catch(() => 0)) { found = f; return true; }
       }
+      if (workbench && !workbench.frames().some(item => item.url().startsWith('vscode-webview:'))) {
+        const command = workbench.getByRole('button', { name: 'Open Diagram', exact: true });
+        if (await command.isVisible()) await command.click({ timeout: 600 }).catch(() => { /* Explorer can finish opening the custom editor first. */ });
+      }
       return false;
     }, { timeout: 45000, message: 'VS Code opens the .puml fixture in the graphical editor' }).toBe(true);
     return found;
   };
-  let editor = await frame();
+  const workbench = context.pages()[0] ?? await context.waitForEvent('page');
+  // Open the file from Explorer after the workbench has loaded its custom editor contributions.
+  const fixture = workbench.getByRole('treeitem', { name: 'order-model.puml', exact: true });
+  await fixture.dblclick({ timeout: 30000 });
+  await expect(workbench.locator('.tab.active')).toContainText('order-model.puml');
+  let editor = await frame(workbench);
   const page = editor.page();
   const imageDir = resolve(process.env.UML_SCREENSHOTS || run);
   await mkdir(imageDir, { recursive: true });
@@ -94,13 +104,13 @@ try {
     await expect.poll(getPlacement).toBeTruthy();
     const saved = await getPlacement();
     await shot('native-class');
-    // Close the file and reopen it using the workbench's Quick Open command.
-    await page.keyboard.press('Control+w');
+    // Close the custom editor and reopen the same file from Explorer.
+    console.log('Saved source and layout. Closing the editor tab.');
+    await workbench.locator('.tab.active .codicon-close').click();
     await expect.poll(() => editor.isDetached()).toBe(true);
-    await page.keyboard.press('Control+p');
-    await page.keyboard.type('order-model.puml');
-    await page.keyboard.press('Enter');
-    editor = await frame();
+    console.log('Reopening the fixture from Explorer.');
+    await fixture.dblclick();
+    editor = await frame(workbench);
     await expect(node('Invoice')).toBeVisible();
     await expect(editor.locator('.react-flow__edge')).toHaveCount(3);
     assert.deepEqual(await getPlacement(), saved);

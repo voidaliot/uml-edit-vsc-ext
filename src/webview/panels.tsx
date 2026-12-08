@@ -6,7 +6,7 @@ import { isMac, keyLabel, shortcuts } from './shortcuts';
 import './panels.css';
 
 /** Palette kinds as people read them; SDL steps are stored as `sdl-input` and shown as "input". */
-export const paletteLabel = (kind: string) => kind.replace(/^(?:sdl|salt|data|grammar|math|chart|files)-/, '').replace(/_/g, ' ');
+export const paletteLabel = (kind: string) => kind.replace(/^(?:sdl|salt|data|grammar|math|chart|files)-/, '').replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
 
 export function ShortcutsPopover({ onClose }: { onClose: () => void }) {
   return <section className="shortcuts-popover nowheel" role="dialog" aria-label="Keyboard shortcuts">

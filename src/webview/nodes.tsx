@@ -32,12 +32,12 @@ function ParticipantSymbol({ kind }: { kind: string }) {
 function ActivityShape({ kind, width, height }: { kind: string; width: number; height: number }) {
   const w = width - 1, h = height - 1, mid = height / 2;
   const inset = Math.min(16, width / 5);
-  const points = kind === 'merge' ? `0.5,${mid} ${width / 2},0.5 ${w},${mid} ${width / 2},${h}`
+  const points = kind === 'merge' || kind === 'decision' ? `0.5,${mid} ${width / 2},0.5 ${w},${mid} ${width / 2},${h}`
     : kind === 'sdl-input' ? `0.5,0.5 ${w},0.5 ${w - inset},${mid} ${w},${h} 0.5,${h}`
     : kind === 'sdl-output' ? `0.5,0.5 ${w - inset},0.5 ${w},${mid} ${w - inset},${h} 0.5,${h}`
     : kind === 'sdl-save' ? `${inset},0.5 ${w},0.5 ${w - inset},${h} 0.5,${h}`
     : kind === 'sdl-load' ? `0.5,0.5 ${w - inset},0.5 ${w},${h} ${inset},${h}`
-    : kind === 'decision' || kind === 'sdl-continuous' ? `0.5,${mid} ${inset},0.5 ${w - inset},0.5 ${w},${mid} ${w - inset},${h} ${inset},${h}`
+    : kind === 'sdl-continuous' ? `0.5,${mid} ${inset},0.5 ${w - inset},0.5 ${w},${mid} ${w - inset},${h} ${inset},${h}`
     : `0.5,0.5 ${w},0.5 ${w},${h} 0.5,${h}`;
   return <svg className="activity-control-shape" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true"><polygon points={points} />{kind === 'sdl-procedure' && <path d={`M5 0V${height} M${width - 5} 0V${height}`} />}</svg>;
 }

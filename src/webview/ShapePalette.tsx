@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { DiagramBlock, DiagramElement, Point } from '../shared/protocol';
 import { creationHint, placementOwner } from '../core/authoring';
@@ -7,6 +7,7 @@ import { paletteLabel } from './panels';
 
 interface Props {
   diagram: DiagramBlock;
+  version?: number;
   kinds: string[];
   onPlace: (kind: string, screen?: Point, parentId?: string) => void;
   onError: (message: string) => void;
@@ -21,14 +22,19 @@ function hit(point: Point, elements: DiagramElement[]) {
   return { item: id ? elements.find(element => element.id === id) : undefined };
 }
 
-export function ShapePalette({ diagram, kinds, onPlace, onError }: Props) {
-  const pointer = useRef<{ id: number; kind: string; start: Point; dragging: boolean } | undefined>(undefined);
+export function ShapePalette({ diagram, version, kinds, onPlace, onError }: Props) {
+  const [filter, setFilter] = useState('');
+  const visible = filter ? kinds.filter(kind => paletteLabel(kind).toLowerCase().includes(filter.trim().toLowerCase())) : kinds;
+  const pointer = useRef<{ id: number; version?: number; kind: string; start: Point; dragging: boolean } | undefined>(undefined);
   const dragged = useRef(false);
   const [preview, setPreview] = useState<{ kind: string; point: Point; hint: string; valid: boolean }>();
   const cancel = () => { pointer.current = undefined; setPreview(undefined); };
+  useEffect(() => {
+    if (pointer.current && pointer.current.version !== version) cancel();
+  }, [version]);
   const move = (event: PointerEvent<HTMLButtonElement>) => {
     const session = pointer.current;
-    if (!session || session.id !== event.pointerId) return;
+    if (!session || session.id !== event.pointerId || session.version !== version) return;
     const point = { x: event.clientX, y: event.clientY };
     if (!session.dragging && Math.hypot(point.x - session.start.x, point.y - session.start.y) < 5) return;
     session.dragging = dragged.current = true;
@@ -39,7 +45,7 @@ export function ShapePalette({ diagram, kinds, onPlace, onError }: Props) {
   };
   const finish = (event: PointerEvent<HTMLButtonElement>) => {
     const session = pointer.current;
-    if (!session || session.id !== event.pointerId) return;
+    if (!session || session.id !== event.pointerId || session.version !== version) return;
     cancel();
     if (!session.dragging) return;
     const point = { x: event.clientX, y: event.clientY };
@@ -51,12 +57,14 @@ export function ShapePalette({ diagram, kinds, onPlace, onError }: Props) {
   };
   return <>
     <p className="palette-hint">{creationHint(diagram)}</p>
-    <div className="palette-list">{kinds.map(kind => <button key={kind} type="button" aria-label={kind}
+    {kinds.length > 16 && <input type="search" className="shape-filter" aria-label="Filter shapes" placeholder="Filter shapes…" value={filter} onChange={event => setFilter(event.target.value)} />}
+    {!visible.length && <p role="status">No matching shapes.</p>}
+    <div className={`palette-list ${kinds.length > 22 ? 'large-library' : ''}`}>{visible.map(kind => <button key={kind} type="button" aria-label={kind}
       title={`Add ${paletteLabel(kind)} · Drag onto the canvas or press Enter`}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary) return;
         dragged.current = false;
-        pointer.current = { id: event.pointerId, kind, start: { x: event.clientX, y: event.clientY }, dragging: false };
+        pointer.current = { id: event.pointerId, version, kind, start: { x: event.clientX, y: event.clientY }, dragging: false };
         event.currentTarget.setPointerCapture(event.pointerId);
       }} onPointerMove={move} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel}
       onKeyDown={event => { if (event.key === 'Escape') cancel(); }}

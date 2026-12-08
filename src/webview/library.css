@@ -34,7 +34,7 @@
 .select-tool .linkable .uml-handle { cursor: crosshair; }
 .drawing-link .linkable:hover { outline: 2px solid var(--accent); outline-offset: 3px; }
 .drawing-link .linkable:hover .uml-handle, .linkable .uml-handle.valid { opacity: 1; background: var(--accent); }
-.uml-handle.connectable::after { content: ''; position: absolute; inset: -4px; }
+.uml-handle.connectable:not(.sequence-handle)::before { content: ''; position: absolute; inset: -4px; }
 .kind-object .node-title .node-name { text-decoration: underline; text-underline-offset: 2px; }
 .kind-class .node-title, .kind-abstract .node-title, .kind-interface:not(.symbol-notation) .node-title,
 .kind-object .node-title, .kind-enum .node-title, .kind-annotation .node-title, .kind-entity:not(.sequence-node) .node-title {
@@ -49,4 +49,18 @@
   .shape-library .palette-list button { border-color: ButtonText; }
   .shape-library .palette-list .stencil { color: ButtonText; }
   .uml-node.is-selected, .drawing-link .linkable:hover { outline: 2px solid Highlight; }
+}
+
+.shape-filter { width: 100%; margin: 0 0 4px; }
+
+.shape-library { display: flex; flex-direction: column; overflow: hidden; }
+.shape-library > :not(.palette-list) { flex-shrink: 0; }
+.shape-library .palette-list { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 2px; margin-inline: -2px; }
+.shape-library .large-library { grid-template-columns: minmax(0, 1fr); }
+.shape-library .large-library button { align-items: center; flex-direction: row; gap: 8px; padding: 4px 6px; text-align: left; }
+.shape-library .large-library .stencil { width: 26px; height: 23px; }
+@media (max-height: 480px) {
+  .shape-library { max-height: 62%; padding-block: 5px; }
+  .palette-hint { margin-block: 3px; }
+  .outline-heading { padding-block: 3px; }
 }
