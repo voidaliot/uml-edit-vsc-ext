@@ -239,4 +239,39 @@ describe('architecture shape libraries', () => {
     expect(() => edit(source, 'archimate', { type: 'rename', elementId: 'With spaces', name: 'Area' })).toThrow(/alias/);
   });
 
+  it('keeps dotted direct IDs distinct from prefix matches through connection and rename', () => {
+    for (const [kind, library, declaration, arrow] of [
+      ['c4', '<C4/C4_Context>', 'rectangle "Payments" as area.api <<system>> #LightBlue', 'Rel'],
+      ['archimate', '<archimate/Archimate>', 'archimate #Application "Payments" <<application-service>> as area.api', 'Rel_Association'],
+    ] as const) {
+      const person = kind === 'c4' ? 'Person' : 'Business_Actor';
+      const source = `@startuml\r\n!include ${library}\r\n${person}(area, "Area")\r\n${declaration} ' trailing\r\n@enduml`;
+      const diagram = parseDocument(source).diagrams[0];
+      expect(diagram.graphical).toBe(true);
+      expect(diagram.elements.map(e => e.id)).toEqual(['area', 'area.api']);
+      const connected = applyDiagramEdit(source, 'diagram-1', { type: 'addRelation', source: 'area', target: 'area.api', arrow, label: 'uses' });
+      expect(connected).toContain(`${arrow}(area, area.api, "uses")`);
+      const renamed = applyDiagramEdit(connected, 'diagram-1', { type: 'rename', elementId: 'area.api', name: 'Billing' });
+      expect(renamed).toBe(connected.replace('"Payments"', '"Billing"'));
+      expect(parseDocument(renamed).diagrams[0].relations[0]).toMatchObject({ source: 'area', target: 'area.api' });
+    }
+  });
+
+  it('uses the label span with reversed direct names and reads dotted direct edge endpoints', () => {
+    const source = '@startuml\n!include <archimate/Archimate>\nrectangle area.root as "Root" <<group>>\narchimate "Area" <<application-service>> as area.api\narea.root --> area.api : uses\n@enduml';
+    const block = parse(source, 'archimate');
+    expect(block.relations[0]).toMatchObject({ source: 'area.root', target: 'area.api' });
+    expect(edit(source, 'archimate', { type: 'rename', elementId: 'area.root', name: 'Billing' })).toBe(source.replace('"Root"', '"Billing"'));
+  });
+
+  it('leaves unsupported direct aliases in source without resolving them to a different element', () => {
+    for (const type of ['rectangle', 'archimate']) for (const alias of ['area-v2', 'area..api', 'area$api', 'area::api']) {
+      const source = `@startuml\n!include <archimate/Archimate>\nBusiness_Actor(area, "Area")\n${type} "Payments" as ${alias}\n@enduml`;
+      const block = parseDocument(source).diagrams[0];
+      expect(block.graphical).toBe(false);
+      expect(block.elements.map(e => e.id)).toEqual(['area']);
+      expect(block.warnings.join(' ')).toContain('alias');
+    }
+  });
+
 });

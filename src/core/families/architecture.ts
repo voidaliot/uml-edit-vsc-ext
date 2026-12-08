@@ -79,6 +79,36 @@ function relation(block: DiagramBlock, t: Token, source: string, target: string,
 }
 function ignored(text: string) { return /^(?:@|!|title\b|caption\b|legend\b|endlegend\b|skinparam\b|hide\b|show\b|left to right\b|top to bottom\b|LAYOUT_|SHOW_|Add\w+\s*\(|Update\w+\s*\(|Lay_|scale\b|sprite\b|<style>|<\/style>)/i.test(text); }
 
+// Read both sides of "as" as complete tokens. Stereotypes, colours and links may
+// surround the alias; their original text stays outside the editable label span.
+function directArchitectureDeclaration(t: Token) {
+  const header = /^(package|rectangle|frame|node|archimate)\s+(?:#(\w+)\s+)?("(?:\\.|[^"\\])*"|[\w.]+)/id.exec(t.text);
+  if (!header) return;
+  const archimate = header[1].toLowerCase() === 'archimate';
+  let name = header[3], id = uq(name), label = header.indices![3]!, explicit = false, stereotype: string | undefined;
+  const suffix = /\s*(?:as\s+("(?:\\.|[^"\\])*"|[\w.]+)|<<([^>]+)>>|\[\[[^\]]*\]\]|[#$][^\s<[#]+)/idy;
+  let at = header[0].length;
+  while (at < t.text.length) {
+    suffix.lastIndex = at;
+    const part = suffix.exec(t.text);
+    if (!part) return;
+    // A tag or keyword needs whitespace here. Inside a would-be identifier it is not a suffix.
+    if (/^(?:as\b|[#$])/i.test(part[0])) return;
+    at = suffix.lastIndex;
+    if (part[1]) {
+      if (explicit) return;
+      explicit = true;
+      if (part[1].startsWith('"')) {
+        if (name.startsWith('"')) return;
+        name = part[1]; label = part.indices![1]!;
+      } else id = part[1];
+      if (!isArchitectureAlias(id)) return;
+    } else if (part[2]) stereotype = part[2];
+  }
+  if (archimate && !explicit || !explicit && !name.startsWith('"') && !isArchitectureAlias(id)) return;
+  return { archimate, id, name: uq(name), labelSpan: { start: t.start + label[0], end: t.start + label[1] }, explicit, stereotype, color: header[2] };
+}
+
 function macros(block: DiagramBlock) {
   const stack: (DiagramElement | undefined)[] = []; let pending: DiagramElement | undefined;
   const statements = tokens(block);
@@ -86,12 +116,23 @@ function macros(block: DiagramBlock) {
     if (t.text === '{') { stack.push(pending); if (pending) meta(pending).body = { start: t.end, end: t.end }; pending = undefined; continue; }
     if (t.text === '}') { const parent = stack.pop(); if (parent) { meta(parent).declaration!.end = t.end; meta(parent).body!.end = t.start; parent.endLine = t.line; } continue; }
     const m = t.text.match(/^([\w]+)\s*\(/); if (!m) {
-      const container = t.text.match(/^(?:package|rectangle|frame|node)\s+("(?:\\.|[^"\\])*"|[\w.]+)(?:\s+as\s+(\w+))?/);
-      if (container) { pending = add(block, t, container[2] || uq(container[1]), uq(container[1]), `${block.kind}-boundary`, { labelSpan: labelSpan(t, container[1]), quoted: true, suffix: container[2] ? '' : ` as ${uq(container[1])}`, container: true, width: 540, height: 280 }, [], stack.filter(Boolean).at(-1)?.id); continue; }
+      if (/^(?:package|rectangle|frame|node)\s/i.test(t.text) || block.kind === 'archimate' && /^archimate\s/i.test(t.text)) {
+        const direct = directArchitectureDeclaration(t);
+        if (!direct) {
+          pending = undefined; block.graphical = false;
+          block.warnings.push(`Line ${t.line + 1}: This architecture declaration needs a supported identifier alias or source editing.`);
+          continue;
+        }
+        const parent = stack.filter(Boolean).at(-1)?.id;
+        if (direct.archimate) {
+          add(block, t, direct.id, direct.name, 'archimate-' + (direct.stereotype || direct.color || 'element').toLowerCase(), { labelSpan: direct.labelSpan, quoted: true, layer: direct.color || direct.stereotype?.split('-')[0], shape: direct.stereotype }, [], parent);
+        } else {
+          pending = add(block, t, direct.id, direct.name, `${block.kind}-boundary`, { labelSpan: direct.labelSpan, quoted: true, suffix: direct.explicit ? '' : ` as ${direct.id}`, container: true, width: 540, height: 280 }, [], parent);
+        }
+        continue;
+      }
       if (block.kind === 'archimate') {
-        const direct = t.text.match(/^archimate\s+(?:#(\w+)\s+)?("(?:\\.|[^"\\])*"|\w+)\s+as\s+(\w+)(?:\s+<<([^>]+)>>)?/i);
-        if (direct) { add(block, t, direct[3], uq(direct[2]), 'archimate-' + (direct[4] || direct[1] || 'element').toLowerCase(), { labelSpan: labelSpan(t, direct[2]), quoted: true, layer: direct[1] || direct[4]?.split('-')[0], shape: direct[4] }, [], stack.filter(Boolean).at(-1)?.id); continue; }
-        const edge = t.text.match(/^(\w+)\s+([<|o*+.#=\-]+>?)\s+(\w+)(?:\s*:\s*(.*))?$/); if (edge) relation(block, t, edge[1], edge[3], edge[4] || '', edge[2]);
+        const edge = t.text.match(/^([\w.]+)\s+([<|o*+.#=\-]+>?)\s+([\w.]+)(?:\s*:\s*(.*))?$/); if (edge) relation(block, t, edge[1], edge[3], edge[4] || '', edge[2]);
       }
       continue;
     }
