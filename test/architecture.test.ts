@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { architectureFamily } from '../src/core/families/architecture';
 import { parseDocument } from '../src/core/parser';
+import { endpoint } from '../src/core/authoring';
 import { applyDiagramEdit } from '../src/core/edits';
 import type { DiagramBlock, DiagramEdit, DiagramKind } from '../src/shared/protocol';
 
@@ -205,4 +206,37 @@ describe('architecture shape libraries', () => {
     expect(changed).toContain('Rel_Access_w(a, b, "Records")');
     expect(parseDocument(changed).diagrams[0].relations[0]).toMatchObject({ arrow: '..>', meta: { macro: 'Rel_Access_w' } });
   });
+  it('connects aliased C4 and ArchiMate groups directly and as a single new connected declaration', () => {
+    for (const [kind, tool, macro, arrow] of [
+      ['c4', 'boundary', 'System_Boundary', 'Rel'],
+      ['c4', 'Deployment_Node', 'Deployment_Node', 'BiRel'],
+      ['archimate', 'Other_Grouping', 'Other_Grouping', 'Rel_Association'],
+      ['archimate', 'Group', 'Group', 'Rel_Association'],
+    ] as const) {
+      const source = architectureFamily.templates.find(t => t.kind === kind)!.source;
+      const from = kind === 'c4' ? 'reader' : 'visitor';
+      const next = applyDiagramEdit(source, 'diagram-1', { type: 'addConnectedElement', source: from, kind: tool, name: 'Scope', arrow, label: 'Accesses' });
+      const diagram = parseDocument(next).diagrams[0];
+      const scope = diagram.elements.find(e => e.name === 'Scope')!;
+      expect(scope.meta).toMatchObject({ macro, container: true });
+      expect(endpoint(diagram, scope)).toBe(true);
+      expect(diagram.relations.at(-1)).toMatchObject({ source: from, target: scope.id, meta: { macro: arrow } });
+    }
+  });
+
+  it('retains nested group ownership and opens a bare boundary while preserving its comment and CRLF', () => {
+    const source = '@startuml\r\n!include <archimate/Archimate>\r\nOther_Grouping(scope, "Scope") \' keep this comment\r\n@enduml';
+    const next = applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: 'Business_Actor', name: 'Auditor', parentId: 'scope' });
+    expect(next).toContain('Other_Grouping(scope, "Scope") { \' keep this comment\r\n  Business_Actor(');
+    expect(parseDocument(next).diagrams[0].elements.find(item => item.name === 'Auditor')?.parentId).toBe('scope');
+  });
+
+  it('requires an identifier before connecting or renaming an unaliased boundary whose name has spaces', () => {
+    const source = '@startuml\n!include <archimate/Archimate>\npackage "With spaces" {\nBusiness_Actor(a, "Actor")\n}\n@enduml';
+    const diagram = parseDocument(source).diagrams[0];
+    expect(endpoint(diagram, diagram.elements[0])).toBe(false);
+    expect(() => edit(source, 'archimate', { type: 'addRelation', source: 'a', target: 'With spaces', arrow: 'Rel_Association', label: '' })).toThrow(/alias/);
+    expect(() => edit(source, 'archimate', { type: 'rename', elementId: 'With spaces', name: 'Area' })).toThrow(/alias/);
+  });
+
 });

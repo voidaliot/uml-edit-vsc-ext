@@ -1,5 +1,5 @@
 import type { DiagramBlock, DiagramEdit, DiagramElement, DiagramKind, DiagramRelation, DiagramTemplate, Point } from '../../shared/protocol';
-import { architectureArrow, architectureRelations, archimateDeclarations, c4Declarations, dotShapes } from './architecture-tools';
+import { architectureArrow, architectureRelations, archimateDeclarations, c4Declarations, dotShapes, isArchitectureAlias } from './architecture-tools';
 import type { NativeFamily } from './types';
 
 type Span = { start: number; end: number };
@@ -81,7 +81,8 @@ function ignored(text: string) { return /^(?:@|!|title\b|caption\b|legend\b|endl
 
 function macros(block: DiagramBlock) {
   const stack: (DiagramElement | undefined)[] = []; let pending: DiagramElement | undefined;
-  for (const t of tokens(block)) {
+  const statements = tokens(block);
+  for (const [index, t] of statements.entries()) {
     if (t.text === '{') { stack.push(pending); if (pending) meta(pending).body = { start: t.end, end: t.end }; pending = undefined; continue; }
     if (t.text === '}') { const parent = stack.pop(); if (parent) { meta(parent).declaration!.end = t.end; meta(parent).body!.end = t.start; parent.endLine = t.line; } continue; }
     const m = t.text.match(/^([\w]+)\s*\(/); if (!m) {
@@ -105,7 +106,7 @@ function macros(block: DiagramBlock) {
     if (ignored(t.text)) continue;
     const valid = block.kind === 'c4' ? /^(?:Person|System|Container|Component|Boundary|Enterprise|Deployment|Node)/.test(command) : /^(?:Business|Application|Technology|Physical|Motivation|Strategy|Implementation|Junction|Group|Other)/.test(command);
     if (!valid || a.length < 2) { block.graphical = false; block.warnings.push(`Line ${t.line + 1}: The custom macro ${command} has no native definition. Its source is preserved.`); continue; }
-    const container = /Boundary|^Group(?:ing)?$|Deployment_Node|^Node$/.test(command); const shape = /(?:Db|Database)/i.test(command) ? 'database' : /Queue/.test(command) ? 'queue' : /^Person/.test(command) ? 'person' : /Actor/.test(command) ? 'actor' : /Junction/.test(command) ? 'ellipse' : /Service/.test(command) ? 'service' : /Process/.test(command) ? 'process' : 'box';
+    const container = statements[index + 1]?.text === '{' || /Boundary|^Group(?:ing)?$|^Other_Grouping$|Deployment_Node|^Node$/.test(command); const shape = /(?:Db|Database)/i.test(command) ? 'database' : /Queue/.test(command) ? 'queue' : /^Person/.test(command) ? 'person' : /Actor/.test(command) ? 'actor' : /Junction/.test(command) ? 'ellipse' : /Service/.test(command) ? 'service' : /Process/.test(command) ? 'process' : 'box';
     const members = a.slice(2).map(x => x.value).filter(Boolean); const detailLines = members.slice(0, 2).reduce((n, s) => n + s.split('\n').reduce((k, part) => k + Math.ceil(part.length / 29), 0), 0);
     const element = add(block, t, a[0].value, a[1].value, `${block.kind}-${container ? 'boundary' : shape}`, { macro: command, args: a.map(x => x.span), labelSpan: a[1].span, quoted: true, container, shape, layer: command.split('_')[0], external: /_Ext/.test(command), editMembers: !container, width: container ? 540 : 220, height: container ? 300 : Math.max(shape === 'person' ? 190 : 130, (shape === 'person' ? 142 : 76) + detailLines * 18) }, members, stack.filter(Boolean).at(-1)?.id);
     pending = container ? element : undefined;
@@ -298,6 +299,7 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
     if (block.kind === 'network' && m.body && m.description === undefined) {
       return insert(`${eol}  description = ${q(name)};`, m.body.start);
     }
+    if ((block.kind === 'archimate' || block.kind === 'c4') && m.suffix && !isArchitectureAlias(element.id)) throw new Error('Give this boundary an identifier alias in source before renaming it.');
     if (m.labelSpan) return replace(m.labelSpan, (m.quoted || block.kind === 'chen' ? q(name) : name) + (m.suffix || ''));
     if (block.kind === 'jcckit') return insert(`# Aliot title: ${name}`, sourceLines(block)[1].start);
     if (m.container && m.body && (block.kind === 'dot' || block.kind === 'network')) return insert(`${eol}  ${block.kind === 'dot' ? 'label' : 'description'} = ${q(name)};`, m.body.start);
@@ -322,12 +324,23 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
   }
   if (edit.type === 'addElement') {
     const name = safeName(edit.name), kind = edit.kind.replace(new RegExp(`^${block.kind}-`), ''), id = unique(block, slug(kind)); const parent = block.elements.find(e => e.id === edit.parentId); const at = parent && meta(parent).body ? meta(parent).body!.end : undefined;
+    const insertMacro = (statement: string) => {
+      if (!edit.parentId || at !== undefined) return insert(statement, at);
+      if (!parent?.meta?.container) throw new Error('Drop this shape on an architecture boundary or on empty canvas.');
+      // Open a bare boundary without moving any trailing comment into the new declaration.
+      const end = meta(parent).declaration!.end;
+      const lineEnd = block.source.indexOf('\n', end);
+      const closing = lineEnd < 0 ? block.source.length : lineEnd - (block.source[lineEnd - 1] === '\r' ? 1 : 0);
+      const trailing = block.source.slice(end, closing);
+      if (trailing.trim() && !/^\s*'/.test(trailing)) throw new Error('Put this boundary on its own line before adding children.');
+      return replace({ start: end, end: closing }, ` {${trailing}${eol}  ${statement}${eol}}`);
+    };
     if (block.kind === 'c4') {
       if (!Object.hasOwn(c4Declarations, kind)) throw new Error('Choose a C4 shape from the library.');
       const command = c4Declarations[kind];
       const group = /Boundary|^Deployment_Node$/.test(command);
       const statement = `${command}(${id}, ${q(name)})${group ? ` {${eol}}` : ''}`;
-      const next = insert(statement, at);
+      const next = insertMacro(statement);
       const library = missingC4Library(command, block.meta?.c4Libraries as string[]);
       if (!library) return next;
       // A component macro in a context file needs the component library when opened by PlantUML.
@@ -337,7 +350,7 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
     if (block.kind === 'archimate') {
       if (!archimateDeclarations.includes(kind)) throw new Error('Choose an ArchiMate element from the library.');
       const command = kind === 'boundary' ? 'Grouping' : kind;
-      return insert(`${command}(${id}, ${q(name)})${['Grouping', 'Group'].includes(command) ? ` {${eol}}` : ''}`, at);
+      return insertMacro(`${command}(${id}, ${q(name)})${['Grouping', 'Group', 'Other_Grouping'].includes(command) ? ` {${eol}}` : ''}`);
     }
     if (block.kind === 'chen') {
       if (kind === 'attribute') {
@@ -383,6 +396,7 @@ function edit(source: string, block: DiagramBlock, edit: DiagramEdit): string | 
   if (edit.type === 'addRelation') {
     const a = block.elements.find(e => e.id === edit.source), b = block.elements.find(e => e.id === edit.target); if (!a || !b) throw new Error('Both relationship endpoints must exist.');
     if (block.kind === 'c4' || block.kind === 'archimate') {
+      if (!isArchitectureAlias(a.id) || !isArchitectureAlias(b.id)) throw new Error('Give both architecture endpoints identifier aliases in source first.');
       const options = architectureRelations[block.kind]!;
       // Earlier clients sent a plain directed arrow for the family's default macro.
       const macro = edit.arrow === '-->' ? options[0][0] : edit.arrow;

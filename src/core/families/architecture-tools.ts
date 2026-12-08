@@ -1,5 +1,10 @@
 import type { DiagramKind } from '../../shared/protocol';
 
+/** An unquoted alias that an architecture relationship macro can resolve. */
+export function isArchitectureAlias(value: string) {
+  return /^\w+(?:\.\w+)*$/.test(value);
+}
+
 // Palette keys already saved by older callers keep their original macro.
 export const c4Declarations: Record<string, string> = {
   person: 'Person', system: 'System', container: 'Container', component: 'Component',

@@ -28,7 +28,7 @@ const notEndpoints = new Set(['attribute', 'initial', 'final', 'start', 'stop', 
 export function connectableKinds(source: string, diagram: DiagramBlock, palette: string[], from: string, arrow: string, sequenceRow: number | undefined, kind: DiagramKind | undefined): string[] {
   // Macro palettes can have dozens of tools. Ordinary declarations have exactly one ID.
   // The commit still runs the full composite writer against the current document and version.
-  if (diagram.kind === 'archimate' || diagram.kind === 'c4') return palette.filter(candidate => !/boundary|^group(?:ing)?$|^deployment_node$/i.test(candidate));
+  if (diagram.kind === 'archimate' || diagram.kind === 'c4') return palette;
   if (diagram.kind === 'sequence') return palette.filter(candidate => sequenceParticipantKinds.includes(candidate));
   return palette.filter(candidate => {
     if (notEndpoints.has(candidate)) return false;

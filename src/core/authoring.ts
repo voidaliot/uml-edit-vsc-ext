@@ -1,4 +1,5 @@
 import type { DiagramBlock, DiagramElement } from '../shared/protocol';
+import { isArchitectureAlias } from './families/architecture-tools';
 import { declarationKinds, sequenceParticipantKinds } from './kinds';
 
 export function supportsLinks(block: DiagramBlock): boolean {
@@ -10,6 +11,7 @@ export function endpoint(block: DiagramBlock, item: DiagramElement) {
   if (item.kind === 'note' && item.id === `note-${item.startLine}`) return false;
   if (block.meta?.legacy) return ['activity', 'start', 'end', 'fork', 'join'].includes(item.kind);
   if (block.kind === 'chen') return item.kind === 'chen-relationship' || item.kind === 'chen-entity';
+  if (block.kind === 'c4' || block.kind === 'archimate') return isArchitectureAlias(item.id);
   if (item.meta?.container) return declarationKinds.has(block.kind);
   return true;
 }
