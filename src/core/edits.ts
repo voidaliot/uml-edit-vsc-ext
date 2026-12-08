@@ -7,7 +7,7 @@ import { getNativeTemplate } from './templates';
 import { familyFor } from './families/registry';
 import { editProcedure } from './procedures';
 import { editLegacyActivity } from './legacy-activity';
-import { moveSequenceEvent, parseSequenceReference, sequenceInsertionLine } from './sequence';
+import { parseActivation, moveSequenceEvent, parseSequenceReference, sequenceInsertionLine } from './sequence';
 import { pasteInsertionLine, pasteLines } from './clipboard';
 import { setProperties } from './properties';
 import { moveToContainer } from './containment';
@@ -320,15 +320,22 @@ export function applyDiagramEdit(source: string, diagramId: string, edit: Diagra
       const row = edit.position ? Math.max(0, Math.round((edit.position.y - 137) / 52)) : Number(block.meta?.sequenceRows ?? 0);
       if (edit.kind === 'destroy') {
         const previous = code.slice(block.startLine + 1, sequenceAt);
-        if (!previous.some(line => parseRelation(line) || /^\s*==.+==\s*$/.test(line) || /^\s*activate\s+/i.test(line) && line.trim().slice('activate '.length).trim() === reference(participant.id))) {
+        if (!previous.some(line => {
+          const command = parseActivation(line);
+          return parseRelation(line) || /^\s*==.+==\s*$/.test(line) || command?.kind === 'activate' && command.participant === participant.id;
+        })) {
           throw new Error('Place destruction after a message, a divider, or an activation of this participant.');
         }
       }
       if (edit.kind === 'deactivate') {
         let depth = 0;
         for (const line of code.slice(block.startLine + 1, sequenceAt)) {
-          const match = line.trim().match(/^(activate|deactivate|destroy)\s+(\S+)/i);
-          if (match && match[2] === participant.id) depth = match[1].toLowerCase() === 'activate' ? depth + 1 : match[1].toLowerCase() === 'destroy' ? 0 : Math.max(0, depth - 1);
+          const command = parseActivation(line);
+          if (command?.participant === participant.id) {
+            if (command.kind === 'activate') depth++;
+            else if (command.kind === 'destroy') depth = 0;
+            else depth = Math.max(0, depth - 1);
+          }
           const call = parseRelation(line);
           if (call?.target === participant.id && /\+\+(?:\s|:|$)/.test(line)) depth++;
           if (call?.source === participant.id && /\s--(?:\s|:|$)/.test(line)) depth = Math.max(0, depth - 1);
