@@ -72,6 +72,19 @@ export function App() {
   const [tool, setTool] = useState<'select' | 'hand'>('select');
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [showOutline, setShowOutline] = useState(true);
+  // Size the editor itself, not the physical device. A narrow VS Code split and a phone share this path.
+  const [compact, setCompact] = useState(() => matchMedia('(max-width: 640px)').matches);
+  const [sheet, setSheet] = useState<'shapes' | 'outline'>();
+  const [placement, setPlacement] = useState<{ kind: string; diagramId: string; version: number }>();
+  const sheetTrigger = useRef<HTMLButtonElement>(null);
+  const sheetShapes = useRef<HTMLButtonElement>(null);
+  const closeSheet = () => { setSheet(undefined); sheetTrigger.current?.focus({ preventScroll: true }); };
+  useEffect(() => {
+    const media = matchMedia('(max-width: 640px)');
+    const resize = () => { setCompact(media.matches); setSheet(undefined); setPlacement(undefined); };
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
   const [showMinimap, setShowMinimap] = useState(false);
   const [showGallery, setShowGallery] = useState(false);
   const [gallerySearch, setGallerySearch] = useState('');
@@ -541,7 +554,7 @@ export function App() {
       if (event.key === 'Escape') { setShowShortcuts(false); setPropertiesDraft(undefined); }
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
       const key = event.key.toLowerCase();
-      if (key === 'f') { event.preventDefault(); setShowOutline(true); if (filterInput.current) filterInput.current.select(); else requestAnimationFrame(() => filterInput.current?.select()); return; }
+      if (key === 'f') { event.preventDefault(); if (matchMedia('(max-width: 640px)').matches) { setPlacement(undefined); setSheet('outline'); } else setShowOutline(true); requestAnimationFrame(() => filterInput.current?.select()); return; }
       const action = ({ c: 'copy', x: 'cut', v: 'paste', d: 'duplicate' } as const)[key as 'c'];
       // Selected text anywhere else on the page keeps the browser's own copy.
       if (!action || (action === 'copy' || action === 'cut') && textSelected()) return;
@@ -935,10 +948,23 @@ export function App() {
   }, [nodes, diagram?.id, persistLayout]);
   const sourceTargetLabel = sourceDiagram === 'document' ? 'Document' : parsed.diagrams.find(block => block.id === sourceDiagram)?.title ?? sourceDiagram;
   const sourceChanged = documentState && sourceVersion !== documentState.version && sourceDraft !== sourceTarget;
+  useEffect(() => { setPlacement(undefined); }, [diagram?.id, documentState?.version]);
+  const placing = compact && placement?.diagramId === diagram?.id && placement?.version === documentState?.version ? placement : undefined;
+  useEffect(() => {
+    if (!sheet && !placing) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      setPlacement(undefined); closeSheet();
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [sheet, placing]);
   return <div className="app-shell">
     <header className="editor-toolbar nowheel" role="toolbar" aria-label="Diagram tools">
       <div className="toolbar-group">
-        <ToolButton title="Toggle outline" onClick={() => setShowOutline(!showOutline)} active={showOutline}><ListTree size={16} /></ToolButton>
+        {compact && <button className="sheet-trigger" ref={sheetTrigger} aria-expanded={Boolean(sheet)} aria-controls="editor-library" onClick={() => { setPlacement(undefined); if (sheet) closeSheet(); else { setSheet('shapes'); requestAnimationFrame(() => sheetShapes.current?.focus({ preventScroll: true })); } }}><Shapes size={18} /> Library</button>}
+        {!compact && <ToolButton title="Toggle outline" onClick={() => setShowOutline(!showOutline)} active={showOutline}><ListTree size={16} /></ToolButton>}
         <label className="diagram-selector"><select aria-label="Current diagram" title="Current diagram" value={diagram?.id ?? ''} disabled={!parsed.diagrams.length} onChange={event => { setActiveId(event.target.value); select([]); setMenu(undefined); setQuickAdd(undefined); setElementDraft(undefined); setRelationDraft(undefined); }}>{parsed.diagrams.length ? parsed.diagrams.map((block, index) => <option key={block.id} value={block.id}>{`${index + 1}. ${block.meta?.openKind && !block.elements.length && !kinds[block.id] ? 'New diagram' : getTemplate(block.kind)?.label ?? block.kind}${block.title && block.title.toLowerCase() !== `${block.kind} diagram` ? ` — ${block.title}` : ''}`}</option>) : <option value="">Choose a diagram</option>}</select></label>
         <ToolButton title="New diagram" onClick={() => { setShowGallery(true); setGallerySearch(''); }}><FilePlus2 size={16} /></ToolButton>
         {isStandalone && <>
@@ -992,24 +1018,31 @@ export function App() {
       </div>
     </header>
     <div className="workspace">
-      {showOutline && <aside className="outline" aria-label="Diagram outline">
+      {compact && sheet && <button tabIndex={-1} aria-label="Dismiss library" className="sheet-backdrop" onClick={closeSheet} />}
+      {(compact ? sheet : showOutline) && <aside id="editor-library" className={`outline ${compact ? 'compact-sheet sheet-' + sheet : ''}`} aria-label="Diagram outline">
+        {compact && <div className="sheet-heading" role="group" aria-label="Library views">
+          <button ref={sheetShapes} aria-pressed={sheet === 'shapes'} onClick={() => setSheet('shapes')}><Shapes size={16} /> Shapes</button>
+          <button aria-pressed={sheet === 'outline'} onClick={() => setSheet('outline')}><ListTree size={16} /> Outline</button>
+          <button className="sheet-dismiss" aria-label="Close library" onClick={closeSheet}><X size={18} /></button>
+        </div>}
         <section className="shape-library" aria-label="Shape library">
           <div className="library-heading"><Shapes size={16} /><h2>Shape library</h2></div>
           {native && diagram?.meta?.openKind === true && <label className="kind-select">Diagram type<select aria-label="Diagram type" value={undecided ? '' : diagram.kind} onChange={event => chooseKind(diagram.id, event.target.value as DiagramKind)}>{undecided && <option value="">Choose…</option>}{umlFamilies.map(kind => <option key={kind} value={kind}>{getTemplate(kind)?.label ?? kind}</option>)}</select></label>}
-          {native && diagram && !undecided && <ShapePalette key={diagram.id + diagram.kind} version={documentState?.version} diagram={diagram} kinds={palette} onError={setError} onPlace={(kind, screen, owner) => {
-            dialogTrigger.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+          {native && diagram && !undecided && <ShapePalette key={diagram.id + diagram.kind} version={documentState?.version} diagram={diagram} kinds={palette} compact={compact} onTapPlace={compact && freeform && documentState ? kind => { setPlacement({ kind, diagramId: diagram.id, version: documentState.version }); closeSheet(); } : undefined} onError={setError} onPlace={(kind, screen, owner) => {
+            dialogTrigger.current = compact ? sheetTrigger.current : document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
             const selected = acting.length === 1 ? diagram.elements.find(item => item.id === acting[0]) : undefined;
             const placement = placementOwner(diagram, kind, selected);
             if (!screen && !selected && placement.problem) { setError(placement.problem); return; }
             const parentId = screen ? owner : placement.parentId;
+            if (compact) closeSheet();
             if (screen) { lastScene.current = diagram.id; relayoutFit.current = undefined; }
             beginElement(kind, screen ? flow.screenToFlowPosition(screen) : undefined, parentId);
           }} />}
-          {native && !undecided && !derivedRelations && <button className="create-link" onClick={event => { dialogTrigger.current = event.currentTarget; newRelation(); }} disabled={!availableEnds.length}><Cable size={16} /> Connect elements</button>}
+          {native && !undecided && !derivedRelations && <button className="create-link" onClick={event => { dialogTrigger.current = compact ? sheetTrigger.current : event.currentTarget; if (compact) closeSheet(); newRelation(); }} disabled={!availableEnds.length}><Cable size={16} /> Connect elements</button>}
         </section>
         <h2 className="outline-heading">Outline</h2>
-        {native && Boolean(diagram?.elements.length) && <input ref={filterInput} className="outline-filter" type="search" aria-label="Find element" placeholder={`Find element (${keyLabel('Mod+F')})`} value={outlineFilter} onChange={event => setOutlineFilter(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setOutlineFilter(''); } if (event.key === 'Enter' && diagram) { const first = filterOutline(diagram.elements, outlineFilter)[0]; if (first) selectElement(first); } }} />}
-        <div className="outline-list">{native && filterOutline(diagram?.elements ?? [], outlineFilter).map(element => <button key={element.id} className={`outline-item ${selectedId === element.id || selectedNodes.includes(element.id) ? 'selected' : ''}`} onClick={() => selectElement(element)} onDoubleClick={() => requestRename(element.id)}><Stencil kind={element.kind} family={diagram?.kind} /><span>{element.name || element.kind.replace(/(^|-|\s)(\w)/g, (_, separator: string, letter: string) => `${separator ? ' ' : ''}${letter.toUpperCase()}`)}</span><small>{element.kind}</small></button>)}
+        {native && Boolean(diagram?.elements.length) && <input ref={filterInput} className="outline-filter" type="search" aria-label="Find element" placeholder={`Find element (${keyLabel('Mod+F')})`} value={outlineFilter} onChange={event => setOutlineFilter(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setOutlineFilter(''); } if (event.key === 'Enter' && diagram) { const first = filterOutline(diagram.elements, outlineFilter)[0]; if (first) { selectElement(first); if (compact) closeSheet(); } } }} />}
+        <div className="outline-list">{native && filterOutline(diagram?.elements ?? [], outlineFilter).map(element => <button key={element.id} className={`outline-item ${selectedId === element.id || selectedNodes.includes(element.id) ? 'selected' : ''}`} onClick={() => { selectElement(element); if (compact) closeSheet(); }} onDoubleClick={() => requestRename(element.id)}><Stencil kind={element.kind} family={diagram?.kind} /><span>{element.name || element.kind.replace(/(^|-|\s)(\w)/g, (_, separator: string, letter: string) => `${separator ? ' ' : ''}${letter.toUpperCase()}`)}</span><small>{element.kind}</small></button>)}
           {native && Boolean(diagram?.elements.length) && !filterOutline(diagram!.elements, outlineFilter).length && <p className="outline-none" role="status">No element matches “{outlineFilter.trim()}”.</p>}
           {(!native || !diagram?.elements.length) && <p className="outline-empty">{diagram ? native ? undecided ? 'Choose a diagram type to begin.' : 'Added elements appear here.' : 'Native support for this syntax is not implemented. The source remains available.' : 'Create a diagram to begin.'}</p>}
         </div>
@@ -1043,13 +1076,23 @@ export function App() {
           onReconnectStart={(_, edge, handleType) => { reconnecting.current = { id: edge.id, end: handleType === 'target' ? 'source' : 'target' }; }} onReconnectEnd={() => { reconnecting.current = undefined; }}
           nodesDraggable={native && !hand} nodesConnectable={native && !hand && !derivedRelations} elementsSelectable={native && !hand}
           selectNodesOnDrag={!hand} selectionOnDrag={native && !hand} selectionMode={SelectionMode.Partial} elevateNodesOnSelect={false} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode={null}
-          panOnDrag={hand ? [0, 1] : [1]} panOnScroll={false} zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} panActivationKeyCode={null} zoomActivationKeyCode={null}
+          panOnDrag={hand ? [0, 1] : [1]} panOnScroll={false} zoomOnScroll={false} zoomOnPinch={compact} zoomOnDoubleClick={false} panActivationKeyCode={null} zoomActivationKeyCode={null}
           deleteKeyCode={null} minZoom={0.2} maxZoom={3} onlyRenderVisibleElements={false} preventScrolling fitViewOptions={{ maxZoom: 1, padding: 0.2 }}>
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--grid)" />
           {showMinimap && <MiniMap pannable zoomable nodeColor="var(--minimap-node)" maskColor="var(--minimap-mask)" style={{ background: 'var(--panel)' }} />}
           <EdgeMarkers />
           <DragOverlay feedback={dragFeedback} />
         </ReactFlow>
+        {placing && diagram && <><button className="placement-surface" aria-label={`Place ${paletteLabel(placing.kind)} on canvas`} onClick={event => {
+          // Keyboard activation places at the center. For touch, inspect the node below the overlay.
+          const rect = event.currentTarget.getBoundingClientRect();
+          const screen = event.detail ? { x: event.clientX, y: event.clientY } : { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+          const id = document.elementsFromPoint(screen.x, screen.y).map(target => target.closest<HTMLElement>('.react-flow__node')?.dataset.id).find(Boolean);
+          const { parentId, problem } = placementOwner(diagram, placing.kind, id ? elementIndex.get(id) : undefined);
+          if (problem) { setError(problem); return; }
+          setError(''); setPlacement(undefined); lastScene.current = diagram.id; relayoutFit.current = undefined;
+          dialogTrigger.current = sheetTrigger.current; beginElement(placing.kind, flow.screenToFlowPosition(screen), parentId);
+        }} /><div className="placement-hint"><span role="status">Tap to place {paletteLabel(placing.kind)}</span><button aria-label="Cancel placement" onClick={() => { setPlacement(undefined); closeSheet(); }}><X size={16} /></button></div></>}
         {!diagram && documentState && <div className="empty-state"><div className="empty-symbol"><Shapes size={34} strokeWidth={1} /></div><h1>{documentState.source.trim() ? 'Open the source to continue.' : 'Make your ideas clear.'}</h1><p>{documentState.source.trim() ? 'This file has no complete diagram block. You can edit its PlantUML source right here.' : 'Choose a native diagram type to start drawing.'}</p>{documentState.source.trim() ? <button className="primary" onClick={openSource}><Code2 size={15} /> Edit PlantUML source</button> : <button className="primary" onClick={() => setShowGallery(true)}><Plus size={15} /> Create a diagram</button>}<span>Class · Sequence · Activity · State · and more</span></div>}
         {native && diagram && nodes.length === 0 && (undecided
           ? <div className="empty-state kind-chooser" role="group" aria-label="Choose a diagram type"><h2>What are you drawing?</h2><p>This diagram is empty. Pick its type to get the matching elements.</p><div className="kind-grid">{umlFamilies.map(kind => <button key={kind} onClick={() => chooseKind(diagram.id, kind)}><strong>{getTemplate(kind)?.label ?? kind}</strong><span>{getTemplate(kind)?.description}</span></button>)}</div></div>

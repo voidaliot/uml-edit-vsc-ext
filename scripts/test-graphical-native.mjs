@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { chromium, expect } from '@playwright/test';
 import { downloadAndUnzipVSCode } from '@vscode/test-electron';
@@ -26,7 +26,10 @@ const binary = process.env.VSCODE_EXECUTABLE_PATH || await downloadAndUnzipVSCod
 const args = [folder, '--new-window', '--disable-workspace-trust', '--skip-welcome',
   '--skip-release-notes', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
   '--user-data-dir=' + profile, '--extensions-dir=' + join(run, 'extensions'), '--extensionDevelopmentPath=' + root];
-const host = spawn(binary, args, { stdio: ['ignore', 'ignore', 'inherit'] });
+// macOS Launch Services can start a separate pinned test app hidden and without activation.
+const hiddenMac = process.platform === 'darwin' && process.env.UML_BACKGROUND_MAC === '1';
+const host = spawn(hiddenMac ? '/usr/bin/open' : binary,
+  hiddenMac ? ['-g', '-j', '-n', '-W', '-a', dirname(dirname(dirname(binary))), '--args', ...args] : args, { stdio: ['ignore', 'ignore', 'inherit'] });
 let browser;
 try {
   const portFile = join(profile, 'DevToolsActivePort');
@@ -60,7 +63,38 @@ try {
   await mkdir(imageDir, { recursive: true });
   const shot = name => page.screenshot({path: join(imageDir, name + '.png')});
   await editor.locator('[data-element-id="Order"] .node-title').click();
-  if (process.argv.includes('--capture-only')) await shot('native-baseline');
+  if (process.argv.includes('--compact')) {
+    // Resize only this disposable workbench's CSS viewport, not a user's desktop window.
+    const cdp = await context.newCDPSession(workbench);
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width: 860, height: 790, deviceScaleFactor: 1, mobile: false});
+    const library = editor.getByRole('button', {name: 'Library', exact: true});
+    await expect(library).toBeVisible();
+    const pane = editor.locator('.react-flow__pane');
+    const rect = await pane.boundingBox();
+    assert.ok(rect && rect.width <= 640 && rect.width >= 300, 'narrow native webview');
+    await library.click();
+    await expect(editor.getByRole('button', {name: 'Connect elements'})).toBeVisible();
+    await shot('native-compact-library');
+    await editor.locator('.palette-list').getByRole('button', {name: 'class', exact:true}).click();
+    await editor.getByRole('button', {name:'Place Class on canvas', exact:false}).click({position:{x:32,y:rect.height-60}});
+    await editor.getByRole('textbox',{name:'New element name'}).fill('MobileInvoice');
+    await editor.getByRole('button',{name:'Add element',exact:true}).click();
+    await expect(editor.locator('[data-element-id="MobileInvoice"]')).toBeVisible();
+    await library.click();
+    await editor.getByRole('button',{name:'Connect elements'}).click();
+    await editor.getByLabel('Source element').selectOption('MobileInvoice');
+    await editor.getByLabel('Target element').selectOption('Order');
+    await editor.getByLabel('Relationship label').fill('bills');
+    await editor.getByRole('button',{name:'Apply',exact:true}).click();
+    await expect(editor.locator('.react-flow__edge')).toHaveCount(3);
+    await editor.getByRole('button',{name:'Fit diagram (F)'}).click();
+    await editor.locator('.react-flow__pane').click({position:{x:5,y:5}});
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s');
+    await expect.poll(() => readFile(file, 'utf8')).toContain('MobileInvoice');
+    await expect.poll(() => readFile(file, 'utf8')).toMatch(/MobileInvoice [^\n]* Order : bills/);
+    await shot('native-compact-edited');
+    console.log('PASS native compact sheet, point placement, relationship, fit, save in',rect.width,'px editor');
+  } else if (process.argv.includes('--capture-only')) await shot('native-baseline');
   else {
     const canvas = await editor.locator('.react-flow__pane').boundingBox();
     const point = { x: canvas.x + 40, y: canvas.y + canvas.height * .68 };
@@ -120,6 +154,11 @@ try {
   }
   console.log('Screenshots:', imageDir);
 } finally {
+  if (hiddenMac && browser) {
+    // Close only this freshly provisioned instance through its unique loopback debugging endpoint.
+    const cdp = await browser.newBrowserCDPSession().catch(() => undefined);
+    await Promise.race([cdp?.send('Browser.close').catch(() => {}), new Promise(resolve => setTimeout(resolve, 750))]);
+  }
   await browser?.close();
   host.kill();
 }
