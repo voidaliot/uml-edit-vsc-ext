@@ -159,3 +159,43 @@ describe('graphical relationship source edits', () => {
     expect(block.elements.filter(e => e.kind === 'chen-attribute').map(e => e.id)).toEqual(['A.attribute_1', 'A.attribute_2']);
   });
 });
+
+describe('architecture shape libraries', () => {
+  for (const family of ['c4', 'archimate', 'dot', 'network'] as const) {
+    it(`round-trips every ${family} palette shape with a distinct identity`, () => {
+      const template = architectureFamily.templates.find(t => t.kind === family)!;
+      const original = parseDocument(template.source).diagrams[0];
+      for (const kind of template.palette) {
+        const changed = applyDiagramEdit(template.source, original.id, { type: 'addElement', kind, name: 'Review shape' });
+        const block = parseDocument(changed).diagrams[0];
+        expect(block.graphical, kind + ': ' + block.warnings.join(', ')).toBe(true);
+        expect(block.elements.length, kind).toBe(original.elements.length + 1);
+        expect(block.elements.find(e => e.name === 'Review shape'), kind).toBeDefined();
+      }
+    });
+  }
+
+  it('adds a stock C4 include when a new macro belongs to a different library', () => {
+    const source = '@startuml\r\n!include <C4/C4_Context>\r\nPerson(reader, "Reader")\r\n@enduml';
+    const changed = applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: 'ComponentDb_Ext', name: 'Catalog' });
+    expect(changed).toContain('!include <C4/C4_Component>\r\n');
+    expect(changed).toContain('ComponentDb_Ext(ComponentDb_Ext_1, "Catalog")');
+    const again = applyDiagramEdit(changed, 'diagram-1', { type: 'addElement', kind: 'ComponentQueue', name: 'Inbox' });
+    expect(again.match(/!include <C4\/C4_Component>/g)).toHaveLength(1);
+  });
+
+  it('preserves macro arguments, comments and spacing while explicitly switching relationship type', () => {
+    const source = '@startuml\n!include <C4/C4_Container>\nPerson(a,"One")\nPerson(b,"Two")\nRel ( a , b , "before", "HTTP", $tags="api" ) \' keep\n@enduml';
+    const id = parseDocument(source).diagrams[0].relations[0].id;
+    const changed = applyDiagramEdit(source, 'diagram-1', { type: 'editRelation', relationId: id, arrow: 'BiRel', label: 'after' });
+    expect(changed).toBe(source.replace('Rel (', 'BiRel (').replace('"before"', '"after"'));
+    expect(parseDocument(changed).diagrams[0].relations[0]).toMatchObject({ arrow: '<-->', meta: { macro: 'BiRel' } });
+  });
+
+  it('creates and reads a native ArchiMate relationship with the chosen semantics', () => {
+    const source = '@startuml\n!include <archimate/Archimate>\nBusiness_Process(a, "Approve")\nBusiness_Object(b, "Decision")\n@enduml';
+    const changed = applyDiagramEdit(source, 'diagram-1', { type: 'addRelation', source: 'a', target: 'b', arrow: 'Rel_Access_w', label: 'Records' });
+    expect(changed).toContain('Rel_Access_w(a, b, "Records")');
+    expect(parseDocument(changed).diagrams[0].relations[0]).toMatchObject({ arrow: '..>', meta: { macro: 'Rel_Access_w' } });
+  });
+});

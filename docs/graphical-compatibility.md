@@ -41,8 +41,8 @@ Crow's foot                ||--o{   }o--||   ||--||   }o--o{
 | Family | Creation and placement | Connections | Existing source |
 | --- | --- | --- | --- |
 | Timing | Robust, concise, binary, analog, clock and rectangle signals. A signal can change lanes vertically. Its horizontal coordinates come from time. | Timestamped messages and constraints use source. | Axis, ticks, signal states, transitions, period and event properties. Waveforms and message overlay are generated. |
-| Gantt | Task or milestone. A new item receives a schedule date. Dragging an existing bar horizontally edits its date. | Finish-to-start scheduling dependency between different items, with an optional signed offset in days. Reject cycles and a second scheduling predecessor. | Dependencies, milestones, duration, completion, resources, closed weekdays and calendar annotations. |
-| Chronology | Event on a dated timeline. Horizontal movement changes the timestamp. | Timeline order follows dates. | Event dates, times and generated axis. |
+| Gantt | Task or milestone. The drop’s horizontal position sets the start day on the current calendar. Clicking without a point appends at the end of the schedule. Dragging an existing bar horizontally edits its date. | Finish-to-start scheduling dependency between different items, with an optional signed offset in days. Reject cycles and a second scheduling predecessor. | Dependencies, milestones, duration, completion, resources, closed weekdays and calendar annotations. |
+| Chronology | Event on a dated timeline. The horizontal drop sets its date, or a time when the timeline contains times. Moving the event updates the timestamp. | Timeline order follows dates. | Event dates, times and generated axis. |
 | JSON | Value, object or array beneath an object or array. Object insertion needs a unique key, array insertion appends an item. Scalar rows stay in their parent table. | Nesting supplies the links. | Strings, numbers, booleans, null, keys, arrays and objects. Edit scalar values in their compartments. |
 | YAML | Value, mapping or sequence inside a mapping or sequence. Scalar rows stay in their parent table. | Nesting and aliases come from source. | Block and flow collections, aliases, scalar types and multiline values. |
 | Salt | Label, button, input, select, checkbox, radio button and separator. Inserting a control adds a row to a panel. | Panel and row structure determine the grid. | Nested panels, adjacent cells, control values and choice state. |
@@ -57,14 +57,30 @@ Crow's foot                ||--o{   }o--||   ||--||   }o--o{
 
 | Family | Creation and placement | Connections | Existing source |
 | --- | --- | --- | --- |
-| C4 | Person, system, container, component, database and system boundary. A boundary can own declarations in its brace block. | A C4 relationship macro carries aliases and a description. | C4 person/system/container/component variants, external and database/queue notation, deployment nodes, nested boundaries, directional and bidirectional relationship macros. |
-| ArchiMate | Business actor, business process, application service, technology node and grouping. | An association uses an ArchiMate relationship macro. Existing specialized relationship macros keep their type. | Business, application, technology, physical, motivation, strategy and implementation elements, junctions, groups and direct ArchiMate declarations. |
-| Network | Network bus and devices, including a database. A device needs a network block for its declaration. | A bus/device connection adds network membership with an optional address. A device/device link uses the peer operator. | Addresses, groups, device descriptions, shapes and devices shared across buses. |
+| C4 | Person, system, container and component with their external variants; system/container/component databases and queues (including external), boundary, enterprise/system/container boundaries, deployment node. The writer adds the necessary stock library include when a tool uses a different level of C4. A boundary can own declarations in its brace block. | Directed, bidirectional, reverse, neighbour and direction-specific relationship macros carry aliases and a description. Editing an existing macro preserves its other arguments. | C4 person/system/container/component variants, external and database/queue notation, deployment nodes, nested boundaries, directional and bidirectional relationship macros. |
+| ArchiMate | Stock business, application, technology, strategy, physical, motivation, implementation and other-layer declarations, AND/OR junctions, group and grouping. See the declaration list below. | Association (plain/directed), composition, aggregation, assignment, specialization, serving, flow, realization, triggering, access (plain/read/write/read-write), influence. Each tool writes the named macro. The editor does not implement a full ArchiMate metamodel validator. | Business, application, technology, physical, motivation, strategy and implementation elements, junctions, groups and direct ArchiMate declarations. |
+| Network | Network bus, group, device, database or cloud. Groups belong to a bus. Devices can be declared in a network or its group. | A bus/device connection adds network membership with an optional address. A device/device link uses the peer operator. | Addresses, groups, device descriptions, shapes and devices shared across buses. |
 | Chen ER | Entity rectangle, relationship diamond and attribute ellipse. An attribute belongs to an entity or relationship with an attribute body. | Entity/relationship cardinalities such as 1, N or (0,N). Attribute ownership is written inside its owner. | Nested attributes, keys and other attribute stereotypes, and cardinality lines. |
-| DOT | Box, ellipse or diamond node. Graph and subgraph scope are part of the source. | Directed graph uses an arrow, undirected graph a line. Individual segments of a source chain require splitting the chain before editing. | Explicit/implicit nodes, attributes/defaults, clusters, edge chains and port-qualified endpoints. |
+| DOT | Box, ellipse/oval, circle, double circle, diamond, cylinder, note and subgraph cluster. Each cluster opens a body for its children. | Directed graph uses an arrow, undirected graph a line. Individual segments of a source chain require splitting the chain before editing. | Explicit/implicit nodes, attributes/defaults, clusters, edge chains and port-qualified endpoints. |
 | Ditaa | Box, document or database. Insertion writes an ASCII box. Its source geometry determines adjacency. | ASCII connector paths generate links. | Box corners, markers, labels and ASCII connectors. A rename must fit the source box. |
 | Board | Column or card. Cards have a column or card parent. A default column can start an empty board. | Plus-sign depth defines nesting. | Ordered columns, cards and nested cards. |
 | Git history | Commit with a unique hash and a subject, inserted at the head of the source history. | ASCII history lanes supply parent links. | Commit subjects, refs, branching and merging history. |
 | JCCKit | Curve in the chart’s indexed series list, with x/y samples. A curve shares the existing plot. | Coordinates produce plotted lines. | Axis labels, title and named series data. |
 
 For an element with no independent geometry, use its owner, source row, time or expression to control its meaning. Rendering a format or recognizing a source token does not imply a reversible graphical edit for every part of it. The source panel provides access to annotations and structures without a dedicated creation operation.
+
+### ArchiMate declaration list
+
+| Layer | Stock element macros (add the layer prefix) |
+| --- | --- |
+| Business | Actor, Role, Collaboration, Interface, Process, Function, Interaction, Event, Service, Object, Contract, Representation, Product, Location |
+| Application | Component, Collaboration, Interface, Function, Interaction, Process, Event, Service, DataObject |
+| Technology | Node, Device, SystemSoftware, Collaboration, Interface, Path, CommunicationNetwork, Function, Process, Interaction, Event, Service, Artifact |
+| Strategy | Resource, Capability, CourseOfAction, ValueStream |
+| Physical | Equipment, Facility, DistributionNetwork, Material |
+| Motivation | Stakeholder, Driver, Assessment, Goal, Outcome, Principle, Requirement, Constraint, Meaning, Value |
+| Implementation | WorkPackage, Deliverable, Event, Plateau, Gap |
+| Other | Location, Grouping |
+| Junction | And, Or |
+
+For example, the application service tool writes `Application_Service(alias, "name")`. The Group and Grouping macros open group bodies. See the [ArchiMate macro definitions](https://github.com/plantuml-stdlib/Archimate-PlantUML/blob/master/dist/plantuml-stdlib/stdlib/archimate/Archimate.puml), [C4 library reference](https://github.com/plantuml-stdlib/C4-PlantUML/blob/master/README.md) and [DOT shape reference](https://graphviz.org/doc/info/shapes.html).
