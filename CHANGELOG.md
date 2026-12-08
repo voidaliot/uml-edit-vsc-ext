@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 — 2026-12-08
+
+- Added a compact canvas-first editor with a Library sheet for narrow VS Code panes.
+- Place shapes by selecting a stencil and tapping the canvas, then connect elements from the relationship form. Compact mode supports pinch zoom.
+- Wide editor panes retain the desktop shape palette, outline and drag gestures.
+
 ## 0.8.0 — 2026-12-08
 
 - **Graphical authoring.** Drag recognizable UML shapes from the Shape Library to the canvas or an appropriate owner. Drag between handles and targets to draw a relationship, or choose endpoints with Connect elements.
