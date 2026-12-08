@@ -32,7 +32,7 @@ export function linkProblem(block: DiagramBlock, from?: DiagramElement, to?: Dia
 export function placementOwner(block: DiagramBlock, kind: string, item?: DiagramElement): { parentId?: string; problem?: string } {
   if (block.kind === 'sequence' && !sequenceParticipantKinds.includes(kind) && !block.elements.some(item => endpoint(block, item))) return { problem: 'Place a participant before adding a sequence event.' };
   const owner = (valid: boolean, hint: string) => valid && item ? { parentId: item.id } : { problem: hint };
-  if (kind === 'initial' || kind === 'final') return owner(item?.kind === 'state', 'Drop this marker on a state.');
+  if (kind === 'initial' || kind === 'final') return owner(item?.kind === 'state', 'Select a state first, or drop this marker directly onto a state.');
   if (block.kind === 'sequence' && ['activate','deactivate','destroy'].includes(kind)) return owner(Boolean(item && endpoint(block, item)), 'Drop this tool on a participant.');
   if (!item) return {};
   switch (block.kind) {
