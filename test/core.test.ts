@@ -306,9 +306,13 @@ describe('templates and deterministic layout', () => {
       for (const kind of template.palette) {
         // The sample activity already has its single start symbol.
         if (kind === 'start') { expect(() => applyDiagramEdit(template.source, 'diagram-1', { type: 'addElement', kind, name: kind })).toThrow(/already has a start/); continue; }
-        const source = applyDiagramEdit(template.source, 'diagram-1', { type: 'addElement', kind, name: 'AddedElement' });
+        const lifelineEvent = template.kind === 'sequence' && ['activate', 'deactivate', 'destroy'].includes(kind);
+        const parentId = lifelineEvent ? parseDocument(template.source).diagrams[0].elements.find(item => item.kind === 'participant')!.id : undefined;
+        const before = kind === 'deactivate' ? applyDiagramEdit(template.source, 'diagram-1', { type: 'addElement', kind: 'activate', parentId, name: 'activate' }) : template.source;
+        const source = applyDiagramEdit(before, 'diagram-1', { type: 'addElement', kind, parentId, name: 'AddedElement' });
         const block = parseDocument(source).diagrams[0];
         expect(block.graphical, `${template.kind}/${kind}: ${block.warnings.join('; ')}`).toBe(true);
+        if (lifelineEvent) { expect(source).toContain(`\n${kind} ${parentId}\n`); continue; }
         if (kind === 'stop') { expect(block.elements.filter(element => element.kind === 'end').length).toBe(2); continue; }
         expect(block.elements.some(element => element.name.includes('AddedElement') || element.members.some(member => member.includes('AddedElement'))) || kind === 'salt-separator' && block.elements.some(element => element.kind === kind), `${template.kind}/${kind}`).toBe(true);
       }

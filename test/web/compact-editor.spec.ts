@@ -1,0 +1,68 @@
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { test, expect } from '@playwright/test';
+
+test.describe('compact editor', () => {
+  test.use({ viewport: { width: 390, height: 760 }, hasTouch: true, isMobile: true });
+  test('shape and outline sheets share the canvas; a tap chooses the precise insertion point', async ({ page }) => {
+    await page.goto('/?example=class');
+    const library = page.getByRole('button', { name: 'Library', exact: true });
+    const pane = page.locator('.react-flow__pane');
+    await expect(library).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+    expect((await pane.boundingBox())!.width).toBe(390);
+    await library.tap();
+    await expect(page.getByRole('button', { name: 'Connect elements' })).toBeVisible();
+    const sheet = page.locator('.compact-sheet');
+    expect((await sheet.boundingBox())!.height).toBeLessThan(430);
+    if (process.env.UML_SCREENSHOTS) { await mkdir(process.env.UML_SCREENSHOTS, {recursive:true}); await page.screenshot({path:join(process.env.UML_SCREENSHOTS,'compact-390-touch.png')}); }
+    await sheet.getByRole('button', { name: 'class', exact: true }).tap();
+    await expect(sheet).toHaveCount(0);
+    const spot = { x: 24, y: 547 };
+    await page.touchscreen.tap(spot.x, spot.y);
+    await page.getByRole('textbox', { name: 'New element name' }).fill('TapInvoice');
+    await page.getByRole('button', { name: 'Add element', exact: true }).tap();
+    const added = page.locator('.react-flow__node[data-id="TapInvoice"]');
+    await expect(added).toBeVisible();
+    const placed = (await added.boundingBox())!;
+    expect(Math.abs(placed.x - spot.x)).toBeLessThan(3);
+    expect(Math.abs(placed.y - spot.y)).toBeLessThan(3);
+    await library.tap();
+    await sheet.getByRole('button', { name: 'Outline', exact: true }).tap();
+    await sheet.getByRole('searchbox', { name: 'Find element' }).fill('TapInvoice');
+    await sheet.getByRole('button', { name: /TapInvoice/ }).tap();
+    await expect(sheet).toHaveCount(0);
+    await library.tap();
+    await sheet.getByRole('button', { name: 'Connect elements' }).tap();
+    const relation = page.getByRole('dialog', { name: 'Edit relationship' });
+    await expect(relation).toBeVisible();
+    await relation.getByLabel('Source element').selectOption('TapInvoice');
+    await relation.getByLabel('Target element').selectOption('Order');
+    await relation.getByLabel('Relationship label').fill('bills');
+    await relation.getByRole('button', { name: 'Apply' }).tap();
+    await expect(page.getByRole('group', {name:'Edge from TapInvoice to Order'})).toBeAttached();
+    await expect(page.getByRole('button', {name:'Edit relationship bills'})).toBeVisible();
+    await page.setViewportSize({ width: 1200, height: 760 });
+    await expect(page.getByRole('button', { name: 'Toggle outline' })).toBeVisible();
+    await expect(page.locator('.outline .palette-list')).toBeVisible();
+    await expect(added).toBeVisible();
+  });
+  test('search shortcut, Escape and expansion preserve desktop outline preference', async ({ page }) => {
+    await page.goto('/?example=class');
+    await page.keyboard.press('Control+f');
+    const filter = page.getByRole('searchbox', { name: 'Find element' });
+    await expect(filter).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Library', exact: true })).toBeFocused();
+    await page.setViewportSize({ width: 1000, height: 760 });
+    await page.getByRole('button', { name: 'Toggle outline' }).click();
+    await page.setViewportSize({ width: 360, height: 600 });
+    const library = page.getByRole('button', { name: 'Library', exact: true });
+    await library.tap();
+    await page.getByRole('button', { name: 'class', exact: true }).tap();
+    await page.getByRole('button', { name: 'Cancel placement' }).tap();
+    await expect(page.getByRole('dialog', { name: 'Add element' })).toHaveCount(0);
+    await page.setViewportSize({ width: 1000, height: 760 });
+    await expect(page.locator('.outline')).toHaveCount(0);
+  });
+});

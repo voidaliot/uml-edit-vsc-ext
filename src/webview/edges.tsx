@@ -76,6 +76,8 @@ function marker(arrow: string, side: 'start' | 'end'): string | undefined {
   if (/[{}]/.test(part)) return part.includes('o') ? 'url(#uml-many-optional)' : 'url(#uml-many)';
   if (part.includes('|') && /[<>]/.test(part)) return 'url(#uml-inheritance)';
   if (part.includes('|')) return 'url(#uml-one)';
+  if (part.includes('@')) return 'url(#uml-dot)';
+  if (part.includes('>>')) return 'url(#uml-filled-arrow)';
   if (part.includes('*')) return 'url(#uml-composition)';
   if (part.includes('o')) return 'url(#uml-aggregation)';
   if (part.includes('<') || part.includes('>')) return 'url(#uml-arrow)';
@@ -152,7 +154,7 @@ export function UmlEdgeView({ id, source, target, sourceX, sourceY, targetX, tar
   const sourceCardinality = { x: sourceX + (sourcePosition === 'left' ? -24 : 9), y: sourceY + (sourcePosition === 'bottom' ? 9 : -20) };
   const targetCardinality = { x: targetX + (targetPosition === 'left' ? -24 : 9), y: targetY + (targetPosition === 'bottom' ? 9 : -20) };
   return <>
-    <g className={data?.onMoveSequence ? 'sequence-message-drag nodrag nopan' : undefined} onPointerDown={startDrag}><BaseEdge id={id} path={path} markerStart={marker(arrow, 'start')} markerEnd={schedule ? 'url(#uml-schedule-arrow)' : activity ? 'url(#uml-flow-arrow)' : marker(arrow, 'end')} style={{ stroke: selected ? 'var(--accent)' : 'var(--diagram-line)', strokeWidth: stroke.bold ? 3 : selected ? 2 : activity || schedule ? 1.2 : 1.5, strokeDasharray: stroke.strokeDasharray }} interactionWidth={18} /></g>
+    <g className={data?.onMoveSequence ? 'sequence-message-drag nodrag nopan' : undefined} onPointerDown={startDrag}><BaseEdge id={id} path={path} markerStart={marker(arrow, 'start')} markerEnd={data?.sequenceIndex !== undefined && arrow.endsWith('>') ? (/^->$/.test(arrow) ? 'url(#uml-filled-arrow)' : 'url(#uml-arrow)') : schedule ? 'url(#uml-schedule-arrow)' : activity ? 'url(#uml-flow-arrow)' : marker(arrow, 'end')} style={{ stroke: selected ? 'var(--accent)' : 'var(--diagram-line)', strokeWidth: stroke.bold ? 3 : selected ? 2 : activity || schedule ? 1.2 : 1.5, strokeDasharray: stroke.strokeDasharray }} interactionWidth={18} /></g>
     <EdgeLabelRenderer><button className={`edge-label nodrag nopan ${data?.onMoveSequence ? 'sequence-message-label' : ''} ${activity ? 'activity-edge-label' : ''} ${selected ? 'selected' : ''} ${!relation.label ? 'empty-label' : ''}`} style={{ transform: `${labelAnchor} translate(${labelX}px,${labelY}px)` }} onPointerDown={startDrag} onKeyDown={event => { if (data?.onMoveSequence && ['ArrowUp', 'ArrowDown'].includes(event.key)) { event.preventDefault(); event.stopPropagation(); void data.onMoveSequence(relation, Math.max(0, data.sequenceIndex! + (event.key === 'ArrowUp' ? -1 : 1)), data.version!, data.diagramId!); } }} onDoubleClick={event => { event.stopPropagation(); data?.onEdit(relation); }} onClick={event => { if (dragged.current) { dragged.current = false; return; } if (event.detail === 1 && !relation.label && selected) data?.onEdit(relation); else if (event.detail === 1) data?.onSelect?.(id, event.shiftKey || event.ctrlKey || event.metaKey); }} aria-label={`Edit relationship${relation.label ? ` ${relation.label}` : ` from ${source} to ${target}`}`} title={data?.onMoveSequence ? 'Drag up or down to reorder; double-click to edit message' : 'Double-click to edit relationship'}>{relation.meta?.number !== undefined && <b>{String(relation.meta.number)}. </b>}<RichText text={relation.label || (selected ? '+ label' : '')} /></button></EdgeLabelRenderer>
     {selected && data?.onBends && data.sequenceIndex === undefined && !activity && !schedule && source !== target && <BendGrips id={id} start={{ x: sourceX, y: sourceY }} end={{ x: targetX, y: targetY }} bends={bends ?? []} onDraft={setBendDraft} onBends={data.onBends} />}
     {selected && data?.reconnectable && [gripCenter(sourceX, sourceY, sourcePosition), gripCenter(targetX, targetY, targetPosition)].map((point, index) => <circle key={index} className="edge-grip" cx={point.x} cy={point.y} r={4.5} />)}
@@ -162,6 +164,8 @@ export function UmlEdgeView({ id, source, target, sourceX, sourceY, targetX, tar
 
 export function EdgeMarkers() {
   return <svg className="marker-definitions" aria-hidden="true"><defs>
+    <marker id="uml-dot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><circle cx="5" cy="5" r="4" fill="var(--diagram-line)" /></marker>
+    <marker id="uml-filled-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M1 1L11 6L1 11Z" fill="var(--diagram-line)" /></marker>
     <marker id="uml-schedule-arrow" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L6 3 L0 6 Z" fill="var(--diagram-line)" /></marker>
     <marker id="uml-flow-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 L2 4 Z" fill="var(--diagram-line)" /></marker>
     <marker id="uml-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1 1 L11 6 L1 11" fill="none" stroke="var(--diagram-line)" strokeWidth="1.5" /></marker>

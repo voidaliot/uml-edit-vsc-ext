@@ -20,6 +20,15 @@ describe('adding a connected element', () => {
     expect(block(next).relations.at(-1)).toMatchObject({ source: 'Order', target: 'LineItem', label: 'contains' });
   });
 
+  it('connects named structural containers in both directions and in a composite edit', () => {
+    const source = uml('node Cluster {\n  artifact API\n}\nnode Client');
+    const incoming = edit(source, { type: 'addRelation', source: 'Client', target: 'Cluster', arrow: '-->', label: '' });
+    const outgoing = edit(incoming, { type: 'addRelation', source: 'Cluster', target: 'Client', arrow: '..>', label: 'calls' });
+    expect(block(outgoing).relations.map(edge => [edge.source, edge.target])).toEqual([['Client', 'Cluster'], ['Cluster', 'Client']]);
+    const withPackage = edit(uml('class A'), { type: 'addConnectedElement', source: 'A', kind: 'package', name: 'P', arrow: '-->', label: '' });
+    expect(block(withPackage).relations[0]).toMatchObject({ source: 'A', target: 'P' });
+  });
+
   it('keeps CRLF line endings and comments', () => {
     const source = "@startuml\r\nclass A ' the first\r\n@enduml\r\n";
     expect(edit(source, { type: 'addConnectedElement', source: 'A', kind: 'interface', name: 'B', arrow: '..>', label: '' })).toBe("@startuml\r\nclass A ' the first\r\ninterface B {\r\n}\r\nA ..> B\r\n@enduml\r\n");
@@ -47,7 +56,7 @@ describe('adding a connected element', () => {
 
   it('rejects what cannot become one endpoint, and leaves nothing behind', () => {
     const source = uml('class A');
-    expect(() => edit(source, { type: 'addConnectedElement', source: 'A', kind: 'package', name: 'P', arrow: '-->', label: '' })).toThrow('one step');
+    expect(() => edit(source, { type: 'addConnectedElement', source: 'A', kind: 'initial', name: 'P', arrow: '-->', label: '' })).toThrow();
     expect(() => edit(source, { type: 'addConnectedElement', source: 'Missing', kind: 'class', name: 'B', arrow: '-->', label: '' })).toThrow('no longer exists');
     expect(() => edit(source, { type: 'addConnectedElement', source: 'A', kind: 'class', name: 'B', arrow: '~~>', label: '' })).toThrow('supported relationship style');
     expect(() => edit('@startmindmap\n* Root\n@endmindmap\n', { type: 'addConnectedElement', source: block('@startmindmap\n* Root\n@endmindmap\n').elements[0].id, kind: 'idea', name: 'B', arrow: '-->', label: '' })).toThrow();

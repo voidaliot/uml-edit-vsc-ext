@@ -234,3 +234,22 @@ describe('native chronology', () => {
     }
   });
 });
+
+describe('placement on timeline coordinates', () => {
+  it('places both new schedule shapes on the day under the pointer without moving another task', () => {
+    const source = gantt('Project starts 2026-07-01\n[A] requires 3 days');
+    for (const kind of ['task', 'milestone']) {
+      const changed = edit(source, 'gantt', { type: 'addElement', kind, name: 'Design', position: { x: 12 + 2.2 * 16, y: 30 } });
+      expect(schedule(changed, kind + '1').start).toBe(2);
+      expect(schedule(changed, 'A')).toEqual(schedule(source, 'A'));
+    }
+  });
+
+  it('computes a new timestamp from the current axis even when insertion rescales it', () => {
+    const source = chronology('[A] happens on 2026-07-01 10:00\n[B] happens on 2026-07-01 12:00');
+    const axis = parse(source, 'chronology').elements[0].meta!.time as TimeAxisData;
+    const x = (axis.ticks[0].x + axis.ticks.at(-1)!.x) / 2;
+    const changed = edit(source, 'chronology', { type: 'addElement', kind: 'event', name: 'Between', position: { x, y: 75 } });
+    expect(changed).toContain('[Between] happens on 2026-07-01 11:00:00');
+  });
+});

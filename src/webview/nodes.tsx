@@ -32,17 +32,17 @@ function ParticipantSymbol({ kind }: { kind: string }) {
 function ActivityShape({ kind, width, height }: { kind: string; width: number; height: number }) {
   const w = width - 1, h = height - 1, mid = height / 2;
   const inset = Math.min(16, width / 5);
-  const points = kind === 'merge' ? `0.5,${mid} ${width / 2},0.5 ${w},${mid} ${width / 2},${h}`
+  const points = kind === 'merge' || kind === 'decision' ? `0.5,${mid} ${width / 2},0.5 ${w},${mid} ${width / 2},${h}`
     : kind === 'sdl-input' ? `0.5,0.5 ${w},0.5 ${w - inset},${mid} ${w},${h} 0.5,${h}`
     : kind === 'sdl-output' ? `0.5,0.5 ${w - inset},0.5 ${w},${mid} ${w - inset},${h} 0.5,${h}`
     : kind === 'sdl-save' ? `${inset},0.5 ${w},0.5 ${w - inset},${h} 0.5,${h}`
     : kind === 'sdl-load' ? `0.5,0.5 ${w - inset},0.5 ${w},${h} ${inset},${h}`
-    : kind === 'decision' || kind === 'sdl-continuous' ? `0.5,${mid} ${inset},0.5 ${w - inset},0.5 ${w},${mid} ${w - inset},${h} ${inset},${h}`
+    : kind === 'sdl-continuous' ? `0.5,${mid} ${inset},0.5 ${w - inset},0.5 ${w},${mid} ${w - inset},${h} ${inset},${h}`
     : `0.5,0.5 ${w},0.5 ${w},${h} 0.5,${h}`;
   return <svg className="activity-control-shape" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true"><polygon points={points} />{kind === 'sdl-procedure' && <path d={`M5 0V${height} M${width - 5} 0V${height}`} />}</svg>;
 }
 
-export function UmlNodeView({ data, selected }: NodeProps<UmlNode>) {
+export function UmlNodeView({ data, selected, isConnectable }: NodeProps<UmlNode>) {
   const { element, sequenceHeight } = data;
   const interactive = useStore(state => state.nodesDraggable);
   const updateNodeInternals = useUpdateNodeInternals();
@@ -106,18 +106,18 @@ export function UmlNodeView({ data, selected }: NodeProps<UmlNode>) {
   const showMembers = () => { setMemberDraft(element.members.join('\n')); setEditVersion(data.version); setEditDiagram(data.diagramId); setMembersEditing(true); };
   const saveMembers = async () => { if (saving) return; setSaving(true); const applied = await data.onMembers(element.id, memberDraft.split('\n').map(line => line.trimEnd()).filter(Boolean), editVersion, editDiagram); setSaving(false); if (applied) setMembersEditing(false); };
 
-  return <div className={`uml-node kind-${kind} ${selected ? 'is-selected' : ''} ${sequenceHeight ? 'sequence-node' : ''} ${familyContent ? 'family-node' : ''} ${activity ? 'activity-node' : ''} ${controlShape ? 'activity-control' : ''} ${element.meta?.symbolNotation ? 'symbol-notation' : ''} ${element.meta?.container ? 'container-node' : ''} ${element.meta?.standaloneTitle ? 'standalone-title' : ''} ${element.meta?.editable === false ? 'decoration-node' : ''}`} style={{ width: typeof element.meta?.width === 'number' ? element.meta.width : undefined, height: sequenceHeight ?? (typeof element.meta?.height === 'number' ? element.meta.height : undefined), backgroundColor: !controlShape && typeof element.meta?.color === 'string' ? element.meta.color : undefined }} data-element-id={element.id} data-element-kind={kind}>
+  return <div className={`uml-node ${isConnectable ? 'linkable' : ''} kind-${kind} ${selected ? 'is-selected' : ''} ${sequenceHeight ? 'sequence-node' : ''} ${familyContent ? 'family-node' : ''} ${activity ? 'activity-node' : ''} ${controlShape ? 'activity-control' : ''} ${element.meta?.symbolNotation ? 'symbol-notation' : ''} ${element.meta?.container ? 'container-node' : ''} ${element.meta?.standaloneTitle ? 'standalone-title' : ''} ${element.meta?.editable === false ? 'decoration-node' : ''}`} style={{ width: typeof element.meta?.width === 'number' ? element.meta.width : undefined, height: sequenceHeight ?? (typeof element.meta?.height === 'number' ? element.meta.height : undefined), backgroundColor: !controlShape && typeof element.meta?.color === 'string' ? element.meta.color : undefined }} data-element-id={element.id} data-element-kind={kind}>
     {kind === 'sequence-divider' && selected && interactive && (['left', 'right'] as const).map(side => <NodeResizeControl key={side} position={side} resizeDirection="horizontal" minWidth={100} minHeight={28} maxHeight={28} className={`sequence-divider-resize ${side} nodrag nopan`} onResizeStart={() => { resizeContext.current = { version: data.version, diagramId: data.diagramId }; }} onResize={(_, size) => data.onResizeDivider?.(element.id, { x: size.x, y: size.y, width: size.width, height: 28 }, false, resizeContext.current.version, resizeContext.current.diagramId)} onResizeEnd={(_, size) => data.onResizeDivider?.(element.id, { x: size.x, y: size.y, width: size.width, height: 28 }, true, resizeContext.current.version, resizeContext.current.diagramId)} />)}
     {controlShape && <ActivityShape kind={kind} width={Number(element.meta?.width ?? 120)} height={Number(element.meta?.height ?? 36)} />}
     {kind === 'cloud' && !sequenceHeight && <svg className="cloud-shape" viewBox="0 0 192 90" preserveAspectRatio="none" aria-hidden="true"><path d="M24 67C-5 67 0 34 22 30C18 10 43 1 60 14C75-3 107 0 117 13C139 1 164 12 162 28C195 26 202 65 174 70C177 89 148 95 132 80C113 94 91 94 76 81C54 96 28 88 24 67Z" /></svg>}
-    {!sequenceHeight && !kind.startsWith('sequence-') && <><Handle type="source" position={Position.Top} id="top" className="uml-handle" /><Handle type="source" position={Position.Left} id="left" className="uml-handle" /></>}
-    {sequenceHeight && sequencePorts?.map(port => <Handle key={port.id} type="source" position={Position.Right} id={port.id} className="uml-handle sequence-handle" title={port.id === 'sequence-new' ? 'Add a message after the last row' : 'Connect a message at this row'} aria-label={`${element.name} ${port.id}`} style={{ left: '50%', right: 'auto', top: port.offset, transform: 'translate(-50%, -50%)' }} />)}
+    {!sequenceHeight && !kind.startsWith('sequence-') && <><Handle isConnectable={isConnectable} title={`Connect ${element.name || element.kind}`} type="source" position={Position.Top} id="top" className="uml-handle" /><Handle isConnectable={isConnectable} title={`Connect ${element.name || element.kind}`} type="source" position={Position.Left} id="left" className="uml-handle" /></>}
+    {sequenceHeight && sequencePorts?.map(port => <Handle key={port.id} isConnectable={isConnectable} type="source" position={Position.Right} id={port.id} className="uml-handle sequence-handle" title={port.id === 'sequence-new' ? 'Add a message after the last row' : 'Connect a message at this row'} aria-label={`${element.name} ${port.id}`} style={{ left: '50%', right: 'auto', top: port.offset, transform: 'translate(-50%, -50%)' }} />)}
     {graphPorts?.map(port => {
       const point = graphPortPosition(element, port);
-      return <Handle key={port.id} type="source" position={port.side as Position} id={port.id} className="uml-handle" style={{ left: point.x, top: point.y, right: 'auto', bottom: 'auto', transform: 'translate(-50%, -50%)' }} />;
+      return <Handle key={port.id} isConnectable={isConnectable} type="source" position={port.side as Position} id={port.id} className="uml-handle" style={{ left: point.x, top: point.y, right: 'auto', bottom: 'auto', transform: 'translate(-50%, -50%)' }} />;
     })}
-    {Array.isArray(element.meta?.tablePorts) && (element.meta.tablePorts as { id: string; offset: number }[]).map(port => <Handle key={port.id} type="source" position={Position.Right} id={port.id} className="uml-handle" style={{ top: port.offset }} />)}
-    {activity && Array.isArray(element.meta?.activityPorts) && (element.meta.activityPorts as { id: string; side: 'top' | 'bottom'; offset: number }[]).map(port => <Handle key={port.id} type="source" position={port.side === 'top' ? Position.Top : Position.Bottom} id={port.id} className="uml-handle" style={{ left: port.offset }} />)}
+    {Array.isArray(element.meta?.tablePorts) && (element.meta.tablePorts as { id: string; offset: number }[]).map(port => <Handle key={port.id} isConnectable={isConnectable} type="source" position={Position.Right} id={port.id} className="uml-handle" style={{ top: port.offset }} />)}
+    {activity && Array.isArray(element.meta?.activityPorts) && (element.meta.activityPorts as { id: string; side: 'top' | 'bottom'; offset: number }[]).map(port => <Handle key={port.id} isConnectable={isConnectable} type="source" position={port.side === 'top' ? Position.Top : Position.Bottom} id={port.id} className="uml-handle" style={{ left: port.offset }} />)}
     {sequenceHeight ? <><div className="sequence-head">{header}</div><div className="lifeline" />{Array.isArray(element.meta?.activations) && (element.meta.activations as { start: number; end: number }[]).map((bar, index) => <div key={index} className="activation-bar" style={{ top: 78 + bar.start * 52, height: Math.max(22, (bar.end - bar.start) * 52) }} />)}<div className="sequence-foot">{isActor && <Actor />}{participantSymbol && <ParticipantSymbol kind={kind} />}<span><RichText text={element.name} /></span></div></> : <>
       {!isCircle && (editing || element.meta?.hideHeader !== true && !kind.endsWith('-axis')) && header}
       {familyContent && <div className="family-content" onDoubleClick={event => { event.stopPropagation(); if (editableMembers) showMembers(); else beginEdit(); }}><TimeContent element={element} /><DataContent element={element} /><ArchitectureContent element={element} /></div>}
@@ -127,7 +127,7 @@ export function UmlNodeView({ data, selected }: NodeProps<UmlNode>) {
       </div>)}
       {!familyContent && !compartments && !editableMembers && members.length > 0 && !isActor && <div className="node-detail"><RichText text={members.join('\n')} /></div>}
     </>}
-    {!sequenceHeight && !kind.startsWith('sequence-') && <><Handle type="source" position={Position.Right} id="right" className="uml-handle" style={typeof element.meta?.connectionWidth === 'number' ? { left: element.meta.connectionWidth, right: 'auto' } : undefined} /><Handle type="source" position={Position.Bottom} id="bottom" className="uml-handle" /></>}
+    {!sequenceHeight && !kind.startsWith('sequence-') && <><Handle isConnectable={isConnectable} title={`Connect ${element.name || element.kind}`} type="source" position={Position.Right} id="right" className="uml-handle" style={typeof element.meta?.connectionWidth === 'number' ? { left: element.meta.connectionWidth, right: 'auto' } : undefined} /><Handle isConnectable={isConnectable} title={`Connect ${element.name || element.kind}`} type="source" position={Position.Bottom} id="bottom" className="uml-handle" /></>}
   </div>;
 }
 

@@ -44,12 +44,15 @@ describe('drawing a diagram from nothing', () => {
     for (const kind of umlFamilies) {
       let source = blankSource(kind);
       for (const element of getNativeTemplate(kind)!.palette) {
-        source = applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: element, name: `New ${element}` }, { kind });
+        const owner = kind === 'sequence' && ['activate', 'deactivate', 'destroy'].includes(element) ? block(source, kind).elements.find(item => item.kind === 'participant') : undefined;
+        source = applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: element, parentId: owner?.id, name: `New ${element}` }, { kind });
         const current = block(source, kind);
         expect(current.kind, `${kind}/${element}`).toBe(kind);
         expect(current.graphical, `${kind}/${element}: ${current.warnings.join('; ')}`).toBe(true);
       }
-      expect(block(source, kind).elements.length, kind).toBeGreaterThanOrEqual(getNativeTemplate(kind)!.palette.length);
+      const visible = getNativeTemplate(kind)!.palette.filter(tool => kind !== 'sequence' || !['activate', 'deactivate'].includes(tool));
+      expect(block(source, kind).elements.length, kind).toBeGreaterThanOrEqual(visible.length);
+      if (kind === 'sequence') expect(block(source, kind).elements.find(item => item.kind === 'participant')?.meta?.activations).toHaveLength(1);
     }
   });
 

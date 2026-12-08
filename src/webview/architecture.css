@@ -42,3 +42,6 @@
 .uml-node:has(.architecture-chart-wrap) { border: 1px solid var(--vscode-panel-border, #414753); background: var(--vscode-editorWidget-background, #25282f); border-radius: 6px; }
 .uml-node:has(.architecture-native) .member-editor { position: absolute; top: 48px; left: 4px; right: 4px; z-index: 4; }
 .uml-node:has(.architecture-native).is-selected { outline: 2px solid var(--vscode-focusBorder, #62a7e8); outline-offset: 5px; }
+
+.uml-node:has(.architecture-archimate-ellipse) .architecture-shape { width: 112px; height: 50px; left: calc(50% - 56px); }
+.uml-node:has(.architecture-archimate-ellipse) > .node-title { padding-top: 50px; }

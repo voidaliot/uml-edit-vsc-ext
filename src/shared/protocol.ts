@@ -42,7 +42,7 @@ export type DiagramEdit =
   | { type: 'move'; elementId: string; position: Point }
   | { type: 'rename'; elementId: string; name: string }
   | { type: 'members'; elementId: string; members: string[] }
-  | { type: 'addElement'; kind: string; name: string; parentId?: string }
+  | { type: 'addElement'; kind: string; name: string; parentId?: string; position?: Point }
   | { type: 'addRelation'; source: string; target: string; arrow: string; label: string; sequenceRow?: number }
   | { type: 'moveSequenceEvent'; eventId: string; row: number }
   | { type: 'editRelation'; relationId: string; label: string; arrow: string }

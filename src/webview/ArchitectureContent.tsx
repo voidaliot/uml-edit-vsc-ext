@@ -30,13 +30,18 @@ function Shape({ element }: { element: DiagramElement }) {
   if (kind === 'network-bus') body = <><path d="M2 58H218" strokeWidth="6" /><path d="M2 49V67M218 49V67" strokeWidth="2" /></>;
   else if (kind === 'git-commit') body = <><circle cx="17" cy="17" r="12" /><circle cx="17" cy="17" r="4" fill="currentColor" /></>;
   else if (shape === 'diamond') body = <><polygon points="110,2 218,50 110,98 2,50" />{m.identifying === true && <polygon points="110,8 205,50 110,92 15,50" />}</>;
+  else if (m.macro === 'Junction_Or' || m.macro === 'Junction_And') body = <ellipse cx="110" cy="50" rx="14" ry="14" vectorEffect="non-scaling-stroke" fill={m.macro === 'Junction_And' ? 'var(--vscode-editor-foreground, currentColor)' : 'var(--vscode-editor-background, #20232a)'} />;
   else if (shape === 'ellipse' || /chen-attribute|dot-(?:oval|ellipse|circle|doublecircle)/.test(kind)) body = <><ellipse cx="110" cy="50" rx="107" ry="47" />{m.multi === true || kind === 'dot-doublecircle' ? <ellipse cx="110" cy="50" rx="100" ry="40" /> : null}</>;
-  else if (shape === 'database' || /database/.test(kind)) body = <><path d="M3 15C3 0 217 0 217 15V84C217 102 3 102 3 84Z" /><path d="M3 15C3 32 217 32 217 15" /></>;
+  else if (shape === 'cylinder' || shape === 'database' || /database/.test(kind)) body = <><path d="M3 15C3 0 217 0 217 15V84C217 102 3 102 3 84Z" /><path d="M3 15C3 32 217 32 217 15" /></>;
+  else if (shape === 'note') body = <><path d="M3 2H187L217 20V98H3Z" /><path d="M187 2V20H217" fill="none" /></>;
   else if (shape === 'document') body = <path d="M3 3H217V82C161 55 75 111 3 87Z" />;
   else if (shape === 'cloud') body = <path d="M24 74C-3 74-1 37 25 34C24 9 54 3 70 18C90-4 120 3 130 16C154 4 185 18 182 37C219 27 236 78 198 83C184 105 149 102 133 87C99 108 65 97 60 88C40 103 22 91 24 74Z" />;
   else if (shape === 'person') body = <><circle cx="110" cy="19" r="16" /><path d="M77 73V62C77 35 143 35 143 62V73Z" /></>;
   else if (shape === 'actor') body = <><rect x="2" y="2" width="216" height="96" rx="3" /><circle cx="199" cy="15" r="5" /><path d="M199 20V34M190 26H208M199 34L191 42M199 34L207 42" /></>;
   else if (shape === 'queue') body = <><rect x="2" y="2" width="216" height="96" rx="12" /><path d="M18 3V97M201 3V97" /></>;
+  else if (m.macro === 'Technology_Node') body = <><path d="M3 16L23 2H217V84L198 98H3Z" /><path d="M3 16H198L217 2M198 16V98" fill="none" /></>;
+  else if (m.macro === 'Application_Component') body = <><rect x="11" y="2" width="206" height="96" rx="2" /><path d="M3 19H25V29H3ZM3 37H25V47H3Z" /></>;
+  else if (m.macro === 'Application_DataObject' || m.macro === 'Business_Object') body = <><rect x="2" y="2" width="216" height="96" /><path d="M2 13H218" fill="none" /></>;
   else body = <><rect x="2" y="2" width="216" height="96" rx={shape === 'service' || shape === 'process' || kind.startsWith('board-') ? 10 : 2} />{m.weak === true && <rect x="8" y="8" width="204" height="84" />}{shape === 'process' && <path d="M185 14H207L199 7M207 14L199 21" />}</>;
   return <svg className={`architecture-shape ${m.derived === true ? 'derived' : ''} ${m.external === true ? 'external' : ''}`} viewBox={kind === 'git-commit' ? '0 0 34 34' : '0 0 220 100'} preserveAspectRatio="none" aria-hidden="true">{body}</svg>;
 }

@@ -40,8 +40,13 @@ const baseTemplates: DiagramTemplate[] = [
 export const templates: DiagramTemplate[] = [...baseTemplates.filter(template => !familyFor(template.kind)), { kind: 'sdl', label: 'SDL', description: 'Signals, tasks, procedures, and process flow', palette: ['sdl-input', 'sdl-output', 'sdl-procedure', 'sdl-task', 'sdl-save', 'sdl-load', 'sdl-continuous', 'decision'], source: uml('start\n:Receive request; <<input>>\n:Validate request; <<task>>\n:Store request; <<procedure>>\n:Send response; <<output>>\nstop') }, ...nativeFamilies.flatMap(family => family.templates)];
 for (const template of templates) {
   if (template.kind === 'deployment') template.palette = ['node', 'artifact', 'database', 'cloud', 'component', 'queue', 'folder', 'file', 'storage', 'stack', 'agent', 'person', 'process', 'hexagon', 'circle', 'note'];
-  if (template.kind === 'activity') template.palette = ['activity', 'decision', 'while', 'repeat', 'fork', 'partition', 'start', 'stop'];
-  if (template.kind === 'sequence') template.palette.push('note', 'alt', 'loop', 'opt', 'divider');
+  if (template.kind === 'activity') template.palette = ['activity', 'decision', 'while', 'repeat', 'switch', 'fork', 'split', 'partition', 'swimlane', 'note', 'start', 'stop'];
+  if (template.kind === 'sdl') template.palette.push('while', 'repeat', 'switch', 'fork', 'split', 'partition', 'swimlane', 'note', 'start', 'stop');
+  if (template.kind === 'sequence') template.palette.push('note', 'alt', 'loop', 'opt', 'par', 'break', 'critical', 'group', 'ref', 'divider', 'delay', 'activate', 'deactivate', 'destroy');
+  if (['object', 'entity', 'deployment'].includes(template.kind)) template.palette.push('package');
+  if (template.kind === 'deployment') template.palette.push('frame', 'rectangle', 'card', 'label');
+  if (template.kind === 'class') template.palette.push('namespace');
+  if (template.kind === 'state') template.palette.push('composite state');
 }
 /** Palette entries that are symbols without a name of their own. */
 export const unnamedKinds = new Set(['start', 'stop']);

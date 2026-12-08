@@ -9,6 +9,55 @@ import { mergeLayoutPositions, validWebviewMessage } from '../src/host/messages'
 const wrap = (body: string) => `@startuml\n${body}\n@enduml\n`;
 const labels = (source: string) => parseDocument(source).diagrams[0].relations.map(relation => relation.label);
 
+describe('sequence references and event prerequisites', () => {
+  const refOf = (s: string) => parseDocument(s).diagrams[0].elements.find(item => item.kind === 'sequence-reference')!;
+  it('opens and closes activation bars on the correct quoted lifeline', () => {
+    const input = wrap('participant "A B"\nparticipant "A C"\nactivate "A C" #red');
+    const add = (source: string, kind: 'activate' | 'deactivate' | 'destroy', parentId: string) =>
+      applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind, name: kind, parentId });
+    expect(() => add(input, 'deactivate', 'A B')).toThrow('no open activation');
+    const opened = add(input, 'activate', 'A B');
+    const closed = add(opened, 'deactivate', 'A B');
+    expect(closed).toContain('activate "A B"\ndeactivate "A B"');
+    expect(() => add(closed, 'deactivate', 'A B')).toThrow('no open activation');
+    const destroyed = add(closed, 'destroy', 'A C');
+    const elements = parseDocument(destroyed).diagrams[0].elements;
+    expect(elements.find(item => item.id === 'A B')?.meta?.activations).toHaveLength(1);
+    expect(elements.find(item => item.kind === 'sequence-destroy')?.meta?.attachTo).toBe('A C');
+  });
+
+  it('inserts valid anchored references at the chosen row or across the participant span', () => {
+    const source = wrap('participant A\nparticipant B\nA -> B : Hello');
+    const insert = (parentId?: string) => applyDiagramEdit(source, 'diagram-1', { type: 'addElement', kind: 'ref', name: 'Lookup', parentId, position: { x: 0, y: 137 } });
+    expect(insert('B')).toContain('ref over B : Lookup\nA -> B');
+    expect(insert()).toContain('ref over A, B : Lookup\nA -> B');
+    expect(refOf(insert()).meta?.participants).toEqual(['A', 'B']);
+  });
+  it('renames single-line and multiline references without changing anchored participants or following messages', () => {
+    const source = wrap('ref over "A:B, C", Bob : Lookup   \' inline comment\nBob -> Alice : Done');
+    const result = applyDiagramEdit(source, 'diagram-1', { type: 'rename', elementId: refOf(source).id, name: 'Verify' });
+    expect(result).toBe(source.replace('Lookup', 'Verify'));
+    const multiline = wrap('participant Alice\nref over Alice\nOld\nsecond line\nend ref\nAlice -> Alice : stays');
+    const renamed = applyDiagramEdit(multiline, 'diagram-1', { type: 'rename', elementId: refOf(multiline).id, name: 'New' });
+    expect(renamed).toBe(multiline.replace('Old\nsecond line', 'New'));
+    const removed = applyDiagramEdit(renamed, 'diagram-1', { type: 'deleteElement', elementId: refOf(renamed).id });
+    expect(removed).toBe(wrap('participant Alice\nAlice -> Alice : stays'));
+  });
+  it('keeps a shared reference when deleting one participant, and removes it with its last participant', () => {
+    const source = wrap('participant A\nparticipant B\nref over A, B\nShared label\nend ref');
+    const result = applyDiagramEdit(source, 'diagram-1', { type: 'deleteElement', elementId: 'A' });
+    expect(result).toBe(wrap('participant B\nref over B\nShared label\nend ref'));
+    expect(applyDiagramEdit(source, 'diagram-1', { type: 'deleteElements', elementIds: ['A', 'B'], relationIds: [] })).toBe(wrap('').replace('\n\n', '\n'));
+  });
+  it('detects reference-only lifelines and rejects unanchored blank sequence events', () => {
+    const block = parseDocument(wrap('ref over A,B : Lookup')).diagrams[0];
+    expect(block.kind).toBe('sequence'); expect(block.graphical).toBe(true);
+    expect(block.elements.filter(item => item.implicit).map(item => item.id)).toEqual(['A', 'B']);
+    for (const kind of ['alt', 'loop', 'ref', 'note', 'divider', 'delay', 'destroy']) expect(() => applyDiagramEdit(wrap(''), 'diagram-1', { type: 'addElement', kind, name: 'Test' }, { kind: 'sequence' })).toThrow('participant');
+    expect(() => applyDiagramEdit(wrap('participant A'), 'diagram-1', { type: 'addElement', kind: 'destroy', parentId: 'A', name: 'destroy' })).toThrow('after a message');
+  });
+});
+
 describe('sequence row editing', () => {
   it('moves a message in either direction and keeps identities, comments, CRLF and adjacent diagrams', () => {
     const source = (`' Header\n${wrap('participant A\nparticipant B\nA -> B : One\nB -> A : Two\nA -> B : Three')}\n${wrap('class Other')}`).replace(/\n/g, '\r\n');

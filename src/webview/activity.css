@@ -17,3 +17,5 @@
 .activity-node.container-node > .node-title { height: auto; min-height: 30px; padding: 6px 12px; }
 .activity-node.container-node > .node-title .node-name { position: relative; z-index: 1; background: var(--canvas); padding-inline: 3px; margin-left: -3px; }
 .activity-edge-label { font-size: 11px; padding: 1px 3px; line-height: 16px; }
+
+.activity-node.kind-decision > .node-title { padding-inline: 25%; }
