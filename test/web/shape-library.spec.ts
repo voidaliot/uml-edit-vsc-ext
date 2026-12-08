@@ -98,3 +98,17 @@ test('adding a duplicate idea preserves the old idea’s placement through undo 
   await expect(original).toHaveCount(2);
   expect(await original.nth(1).evaluate(element => (element as HTMLElement).style.transform)).toBe(saved);
 });
+
+test('activate and deactivate a quoted sequence participant through the palette', async ({ page }) => {
+  const input = '@startuml\nparticipant "A B"\nparticipant "A C"\n@enduml';
+  await page.addInitScript(value => Object.defineProperty(window, '__ALIOT_INITIAL_SOURCE__', { value }), input);
+  await page.goto('/');
+  for (const kind of ['activate', 'deactivate']) {
+    await node(page, 'A B').locator('.sequence-head').click();
+    await tile(page, kind).click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(await source(page)).toContain(kind + ' "A B"');
+  }
+  await expect(node(page, 'A B').locator('.activation-bar')).toHaveCount(1);
+  await expect(node(page, 'A C').locator('.activation-bar')).toHaveCount(0);
+});

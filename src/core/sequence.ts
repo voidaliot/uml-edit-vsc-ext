@@ -51,22 +51,29 @@ export function moveSequenceEvent(source: string, block: DiagramBlock, eventId: 
   return lines.join(eol);
 }
 
-// Quoted participant names may contain commas and colons. The first capture keeps the
-// complete owner list intact when editing the label.
-const refParticipant = String.raw`(?:"(?:[^"\\]|\\.)*"|[\p{L}\p{N}_.$]+(?:::[\p{L}\p{N}_.$]+)*)`;
-const refHeader = new RegExp(`^(\\s*ref\\s+over\\s+)(${refParticipant}(?:\\s*,\\s*${refParticipant})*)(\\s*)(?::\\s*(.*))?$`, 'iu');
+// Quoted participant names can contain spaces, commas, colons and escaped quotes.
+const participantToken = String.raw`(?:"(?:[^"\\]|\\.)*"|[\p{L}\p{N}_.$]+(?:::[\p{L}\p{N}_.$]+)*)`;
+const activationDirective = new RegExp(`^\\s*(activate|deactivate|destroy)\\s+(${participantToken})(?=\\s|$)`, 'iu');
+
+export function parseActivation(line: string) {
+  const match = activationDirective.exec(line);
+  return match && { kind: match[1].toLowerCase(), participant: unquote(match[2]) };
+}
+
+// Keep the complete owner list intact when editing a reference label.
+const refHeader = new RegExp(`^(\\s*ref\\s+over\\s+)(${participantToken}(?:\\s*,\\s*${participantToken})*)(\\s*)(?::\\s*(.*))?$`, 'iu');
 
 export function parseSequenceReference(line: string) {
   const matched = refHeader.exec(line);
   if (!matched) return;
-  const participants = [...matched[2].matchAll(new RegExp(refParticipant, 'gu'))].map(match => unquote(match[0]));
+  const participants = [...matched[2].matchAll(new RegExp(participantToken, 'gu'))].map(match => unquote(match[0]));
   const prefix = matched[1] + matched[2] + matched[3];
   return { participants, label: matched[4], prefix,
     keepParticipants(ids: string[]) {
       return matched[1] + ids.map(reference).join(', ') + matched[3];
     },
     renameParticipant(from: string, to: string) {
-      return matched[1] + matched[2].replace(new RegExp(refParticipant, 'gu'), token => unquote(token) === from ? reference(to) : token) + matched[3];
+      return matched[1] + matched[2].replace(new RegExp(participantToken, 'gu'), token => unquote(token) === from ? reference(to) : token) + matched[3];
     },
   };
 }
@@ -131,8 +138,13 @@ export function sequenceAnnotations(block: DiagramBlock, lines: string[]) {
       }
       const item = add('sequence-note', name, begin, { participants: note[2].split(',').map(id => id.trim()).filter(Boolean), side: note[1], multiline: note[3] === undefined }); item.endLine = line; row += Math.max(1, Math.ceil(name.split('\n').length / 2)); continue;
     }
-    const act = text.match(/^(activate|deactivate|destroy)\s+(\S+)/i);
-    if (act) { ignored.add(line); if (act[1].toLowerCase() === 'destroy') add('sequence-destroy', '×', line, { attachTo: act[2], editable: false }); else activation(act[2], act[1].toLowerCase() === 'activate', line); continue; }
+    const act = parseActivation(text);
+    if (act) {
+      ignored.add(line);
+      if (act.kind === 'destroy') add('sequence-destroy', '×', line, { attachTo: act.participant, editable: false });
+      else activation(act.participant, act.kind === 'activate', line);
+      continue;
+    }
     if (/^(?:autoactivate|hide footbox|show footbox|newpage|page|box|end box|skinparam sequenceMessageAlign)\b/i.test(text)) { ignored.add(line); if (/box/i.test(text)) block.warnings.push('Sequence participant boxes are preserved; combined fragments and lifelines remain editable.'); }
   }
   for (const frame of frames) { block.graphical = false; block.warnings.push(`Line ${frame.startLine + 1}: Unclosed sequence ${frame.meta?.frameType} fragment.`); }
